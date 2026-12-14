@@ -106,12 +106,16 @@ jobs:
             --data "$(jq -n --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "✅ News Consolidated: Telegram delivery test successful. Cloudflare Worker deployment and Telegram connection are configured." '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
 
       - name: Verify Upstox News API credentials (metadata only)
-        if: ${{ secrets.UPSTOX_ACCESS_TOKEN != '' }}
+        if: always()
         continue-on-error: true
         env:
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
+          if [ -z "${UPSTOX_ACCESS_TOKEN:-}" ]; then
+            echo "UPSTOX_ACCESS_TOKEN is not set; API diagnostic skipped."
+            exit 0
+          fi
           HTTP=$(curl --silent --show-error --get \
             --output upstox-news-test.json \
             --write-out '%{http_code}' \
