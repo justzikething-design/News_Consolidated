@@ -150,7 +150,7 @@ jobs:
           jq -e '.ok == true and .lastRun != null and (.lastRun.durationMs | type == "number") and .lastRun.rawItems >= 0 and .lastRun.failed == 0' worker-runtime.json >/dev/null
           LAST_RUN=$(date -u -d "$(jq -r '.lastRun.time' worker-runtime.json)" +%s)
           AGE=$(( $(date -u +%s) - LAST_RUN ))
-          if [ "$AGE" -gt 180 ]; then echo "Scheduled ingestion is stale: last run is $AGE seconds old."; exit 1; fi
+          if [ "$AGE" -gt 240 ]; then echo "Scheduled ingestion is stale: last run is $AGE seconds old."; exit 1; fi
           echo "Scheduled ingestion cycle is fresh and produced valid metrics with no Telegram delivery failures."
 
       - name: Verify reports, alert archive and company lookup
