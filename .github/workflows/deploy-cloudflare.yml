@@ -196,4 +196,4 @@ jobs:
           set -euo pipefail
           if [ -z "${MARKETNEWSAPI_KEY:-}" ]; then echo "MARKETNEWSAPI_KEY is not set; diagnostic skipped."; exit 0; fi
           HTTP=$(curl --silent --show-error --get --output marketnews-usage.json --write-out "%{http_code}" --header "Accept: application/json" --header "Authorization: Bearer $MARKETNEWSAPI_KEY" "https://api.marketnewsapi.com/v1/usage")
-          if [ "$HTTP" = "200" ]; then jq '{plan, requests_today, daily_limit, remaining, websocket_messages_today, websocket_daily_limit}' marketnews-usage.json; echo "Usage metadata retrieved; no news request consumed."; else echo "MarketNewsAPI diagnostic HTTP=$HTTP; response body withheld."; fi
+          if [ "$HTTP" = "200" ]; then jq '.data | {plan, requests_today, daily_limit, remaining_today, websocket}' marketnews-usage.json; echo "Usage metadata retrieved; no news request consumed."; else echo "MarketNewsAPI diagnostic HTTP=$HTTP; response body withheld."; fi
