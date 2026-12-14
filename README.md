@@ -17,6 +17,7 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - Business Standard Markets RSS.
 - Moneycontrol Markets RSS.
 - GDELT's public news discovery API.
+- Marketaux global financial-news API, restricted to the free tier: one request per hour, an internal cap of 24 requests per UTC day (below the published 25/day allowance), and no more than 3 articles per request. Requests are filtered to India-linked entities and English-language stories.
 
 The official NSE RSS directory documents feeds for announcements, annual reports, board meetings, corporate actions, financial results, insider trading, shareholding patterns, circulars and other corporate disclosures: https://www.nseindia.com/static/rss-feed
 
@@ -38,7 +39,7 @@ The Worker attempts to refresh a cached exchange equity master from public NSE a
 ## Deploy
 
 1. Create a Cloudflare account and a KV namespace named `NEWS_SENT`.
-2. Configure GitHub repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; optionally add `ADMIN_KEY`.
+2. Configure GitHub repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; optionally add `ADMIN_KEY`; add `MARKETAUX_API_TOKEN` to enable Marketaux free-tier collection.
 3. Add the Telegram bot as an administrator of the destination public channel with permission to post.
 4. Push to `main`; GitHub Actions creates/reuses the KV namespace, deploys the Worker and synchronises runtime secrets.
 5. Check the Worker `/health` endpoint. If `ADMIN_KEY` is configured, a protected POST to `/run` triggers a manual collection run.
