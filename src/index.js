@@ -331,11 +331,75 @@ async function run(env){
  await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
+async function processLiveArticle(env,a){
+ const title=a?.title||"";const url=a?.url||"";if(!title||!/^https?:\/\//i.test(url))return {sent:false,reason:"missing_title_or_url"};
+ const symbols=[...new Set([...(Array.isArray(a.tickers)?a.tickers:[]),...(Array.isArray(a.listings)?a.listings.map(x=>x.symbol):[]),...(Array.isArray(a.entities)?a.entities.map(x=>x.symbol):[])].filter(Boolean).map(x=>String(x).trim().toUpperCase()))];
+ const item={title,url,published:a.published_at||a.ingested_at||"",summary:a.summary||a.snippet||a.body||"",source:"MarketNewsAPI · "+(a.publisher||a.source?.name||"market news"),symbols};
+ const key=await digest(url),titleNorm=normalizeHeadline(title),titleKey=await digest("headline:"+titleNorm);
+ if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey))return {sent:false,reason:"duplicate"};
+ const master=await getEquityMaster(env),stocks=matchStocks(item,master),c=classify(item,stocks);
+ if(!c.broad&&!stocks.length)return {sent:false,reason:"not_india_relevant"};
+ try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});
+  const old=await env.NEWS_SENT.get("marketnews:live-stats","json")||{};await env.NEWS_SENT.put("marketnews:live-stats",JSON.stringify({lastArticleAt:new Date().toISOString(),sent:(old.sent||0)+1,lastTitle:title.slice(0,180)}),{expirationTtl:604800});
+  return {sent:true};
+ }catch(e){console.log("MarketNewsAPI live delivery failed",String(e));return {sent:false,reason:"telegram_error"};}
+}
+
+export class MarketNewsStream {
+ constructor(state,env){this.state=state;this.env=env;this.socket=null;this.connecting=false;}
+ async fetch(request){
+  const url=new URL(request.url);
+  if(url.pathname==="/status"){const status=await this.state.storage.get("status")||{state:"starting"};const plan=await this.state.storage.get("plan")||null;const subs=await this.state.storage.get("subscriptionCount")||0;const stats=await this.env.NEWS_SENT.get("marketnews:live-stats","json");return Response.json({status,plan,subscriptionCount:subs,liveStats:stats});}
+  await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+60000);
+  return Response.json({ok:true,started:true});
+ }
+ async alarm(){
+  await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+60000);
+ }
+ async ensureConnection(){
+  if(this.connecting)return;
+  if(this.socket&&(this.socket.readyState===WebSocket.OPEN||this.socket.readyState===WebSocket.CONNECTING))return;
+  const token=this.env.MARKETNEWSAPI_KEY;if(!token){await this.state.storage.put("status",{state:"disabled",reason:"missing_api_key",checkedAt:new Date().toISOString()});return;}
+  this.connecting=true;
+  try{
+   const now=Date.now(),last=Number(await this.state.storage.get("planCheckedAt")||0);let plan=await this.state.storage.get("plan"),allowed=await this.state.storage.get("websocketAllowed");
+   if(!plan||now-last>6*60*60*1000){
+    const r=await fetch("https://api.marketnewsapi.com/v1/usage",{headers:{accept:"application/json",authorization:"Bearer "+token}});
+    const d=await r.json().catch(()=>({}));if(!r.ok||!d.data)throw Error("usage_http_"+r.status);
+    plan=d.data.plan||"unknown";allowed=!!d.data.websocket?.allowed;
+    await this.state.storage.put({plan,websocketAllowed:allowed,planCheckedAt:now,usageSnapshot:{requestsToday:d.data.requests_today??null,dailyLimit:d.data.daily_limit??null,remainingToday:d.data.remaining_today??null}});
+   }
+   if(plan!=="pro"||!allowed){await this.state.storage.put("status",{state:"delayed_plan_only",plan,reason:"MarketNewsAPI WebSocket requires Pro; REST free tier is delayed 15 minutes",checkedAt:new Date().toISOString()});return;}
+   const channels=await this.buildChannels(token);await this.state.storage.put("subscriptionCount",channels.length);
+   const ws=new WebSocket("wss://ws.marketnewsapi.com/v1/stream?api_key="+encodeURIComponent(token));this.socket=ws;
+   ws.addEventListener("open",()=>{try{ws.send(JSON.stringify({action:"subscribe",channels}));this.state.waitUntil(this.state.storage.put("status",{state:"connected",plan,connectedAt:new Date().toISOString(),channels:channels.length}));}catch(e){console.log("MarketNewsAPI subscribe failed",String(e));}});
+   ws.addEventListener("message",event=>{this.state.waitUntil(this.handleMessage(event.data).catch(e=>console.log("MarketNewsAPI stream message failed",String(e))));});
+   ws.addEventListener("close",event=>{this.socket=null;this.state.waitUntil(this.state.storage.put("status",{state:"disconnected",code:event.code,reason:String(event.reason||"").slice(0,160),at:new Date().toISOString()}));this.state.waitUntil(this.state.storage.setAlarm(Date.now()+15000));});
+   ws.addEventListener("error",()=>{this.state.waitUntil(this.state.storage.put("status",{state:"socket_error",at:new Date().toISOString()}));});
+  }catch(e){console.log("MarketNewsAPI stream setup failed",String(e));await this.state.storage.put("status",{state:"error",reason:String(e).slice(0,200),at:new Date().toISOString()});}
+  finally{this.connecting=false;}
+ }
+ async buildChannels(token){
+  const cache=await this.state.storage.get("channelsCache");if(cache&&Date.now()-cache.at<24*60*60*1000)return cache.channels;
+  const master=await getEquityMaster(this.env);const known=new Set([...master.map(x=>x.symbol),...Object.keys(STARTER)]);let tickerChannels=[];
+  try{const r=await fetch("https://api.marketnewsapi.com/v1/tickers?category=stocks",{headers:{accept:"application/json",authorization:"Bearer "+token}});if(r.ok){const d=await r.json();tickerChannels=(d.data||[]).filter(x=>known.has(String(x.symbol||"").toUpperCase())).sort((a,b)=>(b.articles||0)-(a.articles||0)).slice(0,160).map(x=>"ticker:"+String(x.symbol).toUpperCase());}}catch(e){console.log("MarketNewsAPI ticker catalogue failed",String(e));}
+  const keywords=["India","NSE","BSE","Nifty","Sensex","RBI","SEBI","rupee","crude","inflation","tariff","budget","monsoon","earnings","results","dividend","buyback","IPO","order win","acquisition","merger","block deal","bulk deal","insider trading","shareholding","pledge","regulatory","Supreme Court","government","India stock market","corporate action","guidance","default","fraud","insolvency"];
+  const channels=[...new Set([...tickerChannels,...keywords.map(x=>"keyword:"+x),"type:press_release","type:legal"])].slice(0,200);
+  await this.state.storage.put("channelsCache",{at:Date.now(),channels,tickerCount:tickerChannels.length});return channels;
+ }
+ async handleMessage(raw){
+  let msg;try{msg=JSON.parse(typeof raw==="string"?raw:new TextDecoder().decode(raw));}catch{return;}
+  if(msg.type==="welcome"){await this.state.storage.put("status",{state:"connected",plan:msg.plan||"pro",connectionId:msg.connection_id||null,connectedAt:new Date().toISOString(),channels:await this.state.storage.get("subscriptionCount")||0});return;}
+  if(msg.type==="subscribed"){await this.state.storage.put("status",{state:"connected",plan:"pro",subscribed:true,channels:msg.total||0,connectedAt:new Date().toISOString()});return;}
+  if(msg.type==="article"&&msg.data){await processLiveArticle(this.env,msg.data);}
+ }
+}
+
 export default {
- async scheduled(controller,env,ctx){ctx.waitUntil(run(env).catch(e=>console.error("Scheduled run failed",e)));},
+ async scheduled(controller,env,ctx){ctx.waitUntil(run(env).catch(e=>console.error("Scheduled run failed",e)));if(env.MARKETNEWS_STREAM){const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");ctx.waitUntil(env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/start").catch(e=>console.error("MarketNewsAPI stream start failed",e)));}},
  async fetch(request,env){
   const u=new URL(request.url);
-  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,marketnewsapiConfigured:!!env.MARKETNEWSAPI_KEY,drishtiConfigured:!!env.DRISHTI_API_KEY,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
+  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;let marketnewsStream=null;if(env.MARKETNEWS_STREAM){try{const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");marketnewsStream=await env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/status").then(r=>r.json());}catch(e){marketnewsStream={error:String(e)};}}return Response.json({ok:true,service:"News Consolidated",schedule:"every minute plus push stream when plan permits",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,marketnewsapiConfigured:!!env.MARKETNEWSAPI_KEY,marketnewsStream,drishtiConfigured:!!env.DRISHTI_API_KEY,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
   if(u.pathname==="/run"&&request.method==="POST"){
    if(!env.ADMIN_KEY||request.headers.get("authorization")!=="Bearer "+env.ADMIN_KEY)return new Response("Unauthorized",{status:401});
    try{return Response.json(await run(env));}catch(e){return Response.json({ok:false,error:String(e)},{status:500});}
