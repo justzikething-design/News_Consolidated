@@ -14,7 +14,6 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - Official NSE corporate-announcement RSS feed.
 - BSE corporate-announcement RSS feed.
 - Google News RSS topic searches for Indian equities, company developments and economy/policy.
-- Business Standard Markets and Companies RSS.
 - CNBC-TV18 Markets and Business RSS.
 - Zerodha Pulse RSS, a multi-publisher Indian business and market-news aggregator.
 - Moneycontrol Markets RSS.
@@ -141,4 +140,4 @@ Cloudflare's published Free allowances are 100,000 KV reads/day and 1,000 KV wri
 
 ### Publisher feed permissions
 
-Some well-known publishers make RSS available for personal, non-commercial reading only. The Economic Times, Times of India, India Today and NDTV expressly restrict commercial/public redistribution or syndication without permission; The Hindu Group also restricts public/commercial reuse. These feeds are therefore not added to the public Telegram redistribution pipeline without written permission/licensing. Times Now's official RSS endpoint and redistribution terms could not be verified, so it is not represented as an active source. Business Standard publishes an RSS directory, but its terms restrict automated collection and content reuse without prior written consent; obtain permission before relying on it for a public channel. The current channel pipeline prioritizes exchange, regulator and government primary sources, alongside other feeds whose use must remain within their applicable terms.
+Some well-known publishers make RSS available for personal, non-commercial reading only. The Economic Times, Times of India, India Today and NDTV expressly restrict commercial/public redistribution or syndication without permission; The Hindu Group also restricts public/commercial reuse. These feeds are therefore not added to the public Telegram redistribution pipeline without written permission/licensing. Times Now's official RSS endpoint and redistribution terms could not be verified, so it is not represented as an active source. Business Standard publishes an RSS directory, but its terms restrict automated collection and content reuse without prior written consent; its feeds are excluded from the public channel until permission is obtained. The current channel pipeline prioritizes exchange, regulator and government primary sources, alongside other feeds whose use must remain within their applicable terms.
