@@ -324,6 +324,10 @@ async function fetchDrishti(env){
 }
 
 
+function indiaDate(date=new Date()){
+ const d=new Date(date.getTime()+330*60*1000);return d.toISOString().slice(0,10);
+}
+function indiaDateOffset(days=0){return indiaDate(new Date(Date.now()-days*86400000));}
 function normalizeHeadline(value=""){
  return value.toLowerCase().replace(/^breaking\s*[:|-]\s*/,"").replace(/\s*[|–—-]\s*(?:moneycontrol|reuters|bloomberg|economic times|business standard|mint|ndtv profit|cnbc tv18)\s*$/i,"").replace(/[^a-z0-9]+/g," ").trim().replace(/\s+/g," ");
 }
@@ -348,7 +352,7 @@ async function run(env,stateStorage=null){
  const feeds=feedResults.map(x=>x||[]);
  const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
  const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
- const seen=new Set(),seenHeadlines=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
+ const seen=new Set(),seenHeadlines=[];const companyCounts={};const sentArticles=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
  for(const item of all){
   if(sent>=MAX_ALERTS)break;
   considered++;
@@ -362,13 +366,14 @@ async function run(env,stateStorage=null){
   if(c.impact==="LOW"&&c.sentiment==="UNCLEAR"&&!stocks.length){skipped++;filteredSkipped++;continue;}
   if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey)){skipped++;dedupSkipped++;continue;}
   eligible++;
-  try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});seenHeadlines.push(titleNorm);sent++;}
+  for(const stock of stocks)companyCounts[stock.symbol]=(companyCounts[stock.symbol]||0)+1;
+  try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});seenHeadlines.push(titleNorm);sent++;sentArticles.push({title:item.title,url:item.url,published:item.published||"",source:item.source||"Unknown",symbols:stocks.map(x=>x.symbol),sentiment:c.sentiment,impact:c.impact,summary:core(item),sentAt:new Date().toISOString()});}
   catch(e){failed++;console.log("Alert delivery failed",String(e));}
  }
  const sourceCounts={};for(const item of all){const source=item.source||"Unknown";sourceCounts[source]=(sourceCounts[source]||0)+1;}
  const ages=all.map(x=>{const t=Date.parse(x.published||"");return Number.isFinite(t)?(Date.now()-t)/60000:null;}).filter(x=>x!==null&&x>=0).sort((a,b)=>a-b);
  const medianAge=ages.length?(ages.length%2?ages[(ages.length-1)/2]:(ages[ages.length/2-1]+ages[ages.length/2])/2):null;
- const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null};
+ const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,companyCounts,sentArticles};
  if(stateStorage)await stateStorage.put("lastRunStats",stats);else await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
@@ -391,10 +396,25 @@ export class MarketNewsStream {
  async fetch(request){
   const url=new URL(request.url);
   if(url.pathname==="/status"){const status=await this.state.storage.get("status")||{state:"starting"};const plan=await this.state.storage.get("plan")||null;const subs=await this.state.storage.get("subscriptionCount")||0;const stats=await this.env.NEWS_SENT.get("marketnews:live-stats","json");const ingestion=await this.state.storage.get("ingestion")||{state:"idle"};const lastRunStats=await this.state.storage.get("lastRunStats")||null;return Response.json({status,plan,subscriptionCount:subs,liveStats:stats,ingestion,lastRunStats});}
+  if(url.pathname==="/reports"){
+   const days=Math.max(1,Math.min(30,Number(url.searchParams.get("days")||7)||7)),daily=[];
+   for(let i=days-1;i>=0;i--){const d=indiaDateOffset(i),v=await this.state.storage.get("daily:"+d);if(v)daily.push(v);}
+   const totals=daily.reduce((a,d)=>{for(const k of ["runs","rawItems","eligible","sent","dedupSkipped","filteredSkipped","failed","durationTotalMs"])a[k]=(a[k]||0)+(d[k]||0);a.sourceCounts=a.sourceCounts||{};for(const [k,v] of Object.entries(d.sourceCounts||{}))a.sourceCounts[k]=(a.sourceCounts[k]||0)+v;a.companyCounts=a.companyCounts||{};for(const [k,v] of Object.entries(d.companyCounts||{}))a.companyCounts[k]=(a.companyCounts[k]||0)+v;return a;},{});
+   totals.averageRunDurationMs=totals.runs?Math.round(totals.durationTotalMs/totals.runs):null;totals.topCompanies=Object.entries(totals.companyCounts||{}).sort((a,b)=>b[1]-a[1]).slice(0,25).map(([symbol,mentions])=>({symbol,mentions}));return Response.json({ok:true,timezone:"Asia/Kolkata",periodDays:days,daily,totals});
+  }
+  if(url.pathname==="/archive"){
+   const date=url.searchParams.get("date")||indiaDate(),limit=Math.max(1,Math.min(100,Number(url.searchParams.get("limit")||50)||50));const items=await this.state.storage.get("archive:"+date)||[];return Response.json({ok:true,date,timezone:"Asia/Kolkata",count:items.length,items:items.slice(-limit).reverse()});
+  }
+  if(url.pathname==="/company"){
+   const symbol=(url.searchParams.get("symbol")||"").trim().toUpperCase();if(!/^[A-Z0-9.-]{1,20}$/.test(symbol))return Response.json({ok:false,error:"Provide a valid listed-company symbol."},{status:400});
+   const days=Math.max(1,Math.min(30,Number(url.searchParams.get("days")||30)||30)),items=[];
+   for(let i=0;i<days;i++){const archive=await this.state.storage.get("archive:"+indiaDateOffset(i))||[];for(const item of archive)if((item.symbols||[]).includes(symbol))items.push(item);}
+   items.sort((a,b)=>new Date(b.sentAt)-new Date(a.sentAt));return Response.json({ok:true,symbol,periodDays:days,timezone:"Asia/Kolkata",count:items.length,items:items.slice(0,200)});
+  }
   if(url.pathname==="/ingest"){
    if(this.running)return Response.json({ok:true,busy:true,ingestion:await this.state.storage.get("ingestion")||null});
    this.running=true;const startedAt=new Date().toISOString();await this.state.storage.put("ingestion",{state:"running",startedAt});
-   try{const stats=await run(this.env,this.state.storage);await this.state.storage.put("ingestion",{state:"idle",startedAt,finishedAt:new Date().toISOString(),durationMs:stats.durationMs,sent:stats.sent,rawItems:stats.rawItems});await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+300000);return Response.json({ok:true,busy:false,stats});}
+   try{const stats=await run(this.env,this.state.storage);try{await this.recordRun(stats);}catch(e){console.log("Daily report aggregation failed",String(e));}await this.state.storage.put("ingestion",{state:"idle",startedAt,finishedAt:new Date().toISOString(),durationMs:stats.durationMs,sent:stats.sent,rawItems:stats.rawItems});await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+300000);return Response.json({ok:true,busy:false,stats});}
    catch(e){await this.state.storage.put("ingestion",{state:"failed",startedAt,finishedAt:new Date().toISOString(),error:String(e).slice(0,240)});return Response.json({ok:false,error:String(e)},{status:500});}
    finally{this.running=false;}
   }
@@ -403,6 +423,24 @@ export class MarketNewsStream {
  }
  async alarm(){
   await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+300000);
+ }
+ async recordRun(stats){
+  const date=indiaDate(new Date(stats.time)),key="daily:"+date;
+  const d=await this.state.storage.get(key)||{date,runs:0,rawItems:0,eligible:0,sent:0,dedupSkipped:0,filteredSkipped:0,failed:0,durationTotalMs:0,minDurationMs:null,maxDurationMs:0,sourceCounts:{},companyCounts:{},newestArticleAgeMinutes:null};
+  d.runs++;for(const k of ["rawItems","eligible","sent","dedupSkipped","filteredSkipped","failed"])d[k]=(d[k]||0)+(stats[k]||0);
+  d.durationTotalMs+=(stats.durationMs||0);d.minDurationMs=d.minDurationMs===null?stats.durationMs:Math.min(d.minDurationMs,stats.durationMs||0);d.maxDurationMs=Math.max(d.maxDurationMs,stats.durationMs||0);d.lastRunAt=stats.time;
+  if(stats.newestArticleAgeMinutes!==null&&stats.newestArticleAgeMinutes!==undefined)d.newestArticleAgeMinutes=d.newestArticleAgeMinutes===null?stats.newestArticleAgeMinutes:Math.min(d.newestArticleAgeMinutes,stats.newestArticleAgeMinutes);
+  for(const [k,v] of Object.entries(stats.sourceCounts||{}))d.sourceCounts[k]=(d.sourceCounts[k]||0)+v;
+  for(const [k,v] of Object.entries(stats.companyCounts||{}))d.companyCounts[k]=(d.companyCounts[k]||0)+v;
+  d.averageRunDurationMs=Math.round(d.durationTotalMs/d.runs);
+  await this.state.storage.put(key,d);
+  if(Array.isArray(stats.sentArticles)&&stats.sentArticles.length){
+   const archiveKey="archive:"+date,archive=await this.state.storage.get(archiveKey)||[],known=new Set(archive.map(x=>x.url));
+   for(const item of stats.sentArticles)if(!known.has(item.url)){archive.push(item);known.add(item.url);}
+   await this.state.storage.put(archiveKey,archive.slice(-1000));
+  }
+  const cleanupDate=await this.state.storage.get("lastArchiveCleanupDate");
+  if(cleanupDate!==date){const oldDate=indiaDateOffset(31);await this.state.storage.delete("daily:"+oldDate);await this.state.storage.delete("archive:"+oldDate);await this.state.storage.put("lastArchiveCleanupDate",date);}
  }
  async ensureConnection(){
   if(this.connecting)return;
