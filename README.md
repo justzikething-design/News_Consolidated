@@ -49,3 +49,5 @@ WhatsApp is not included in this free-first release. Automated public distributi
 ## License
 
 MIT. See LICENSE.
+
+<!-- Deployment refresh: redeploy Worker and synchronize configured runtime secrets. -->
