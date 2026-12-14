@@ -171,7 +171,7 @@ jobs:
           if [ -z "${ADMIN_KEY:-}" ]; then
             ADMIN_KEY="$(openssl rand -hex 32)"
             echo "::add-mask::$ADMIN_KEY"
-            printf '%s' "$ADMIN_KEY" | npx wrangler secret put ADMIN_KEY
+            printf '%s' "$ADMIN_KEY" | wrangler secret put ADMIN_KEY
           fi
           HTTP=$(curl --silent --show-error --max-time 120 --request POST \
             --header "Authorization: Bearer $ADMIN_KEY" \
