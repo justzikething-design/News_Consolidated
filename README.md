@@ -38,7 +38,7 @@ The Worker refreshes the official NSE Nifty 500 constituent list from `https://a
 - A stock appearing in an alert means it was identified in the source text; it does not mean the stock price will move in that direction.
 - Each alert links to the publisher's original report or exchange disclosure. This release does not host a separate article-by-article research page.
 - Telegram alerts are headed **NIFTY 500 STOCK & MARKET NEWS**, not the internal project name.
-- Every alert shows both the publisher-reported publication time and the time our collector first detected that source item.
+- Every alert shows the source timestamp and the time our collector first detected that source item.
 - The Worker caps delivery at 18 alerts per scheduled run to reduce bursts and Telegram flooding. Unsent eligible items may be picked up in a later run if still present in source feeds.
 
 ## Deploy
@@ -58,6 +58,7 @@ The repository workflow handles KV namespace provisioning. Do not commit tokens,
 - The current explanation and sentiment pipeline is rules-based. High-confidence numerical extraction, full filing/PDF parsing, source cross-checking, story clustering, corrections tracking, personalised subscriptions and a public detailed-story page remain future development work.
 - Do not treat the alerts as investment advice or as a substitute for the original filing/report.
 - Respect publisher terms, access restrictions and attribution requirements. The service links to sources and does not republish full articles.
+- Economic Times and Livemint RSS feeds are not included in public-channel distribution because their published RSS terms restrict use to personal, non-commercial reading unless separate permission/licensing is obtained.
 
 ## WhatsApp
 
@@ -88,7 +89,7 @@ The Worker stays on Cloudflare's Free plan and does not activate any paid trial 
 - MarketNewsAPI WebSocket remains dormant on Free because the account reports `websocket.allowed=false`. The Durable Object checks plan eligibility every five minutes rather than every minute; it connects only if the account itself later has WebSocket entitlement.
 - Drishti Sandbox is a one-time credit pool, not a renewable daily free quota. The collector is capped at 10 estimated credits/day (news every four hours, up to two announcement summaries every twelve hours) to stretch the remaining free balance. Existing Upstox, Marketaux, Drishti, RSS, GDELT, NSE and BSE collection remains the fallback mix. Provider-specific quotas and source publication delays still apply.
 - Each successful ingestion run records `durationMs`, raw item count, source counts, eligible items, alerts sent, duplicates/filtered items and delivery failures in `/health` under `lastRun`.
-- A per-source first-observed timestamp is retained for up to seven days. `/health` reports publication-to-first-detection samples and Upstox batch freshness/coverage. First detection is when our poller first saw an article; it is not proof of the exact moment the provider first made it available.
+- A per-source first-observed timestamp is retained for up to seven days. `/health` reports source-timestamp-to-first-detection samples and Upstox batch freshness/coverage. For GDELT, the timestamp is GDELT's own indexed time, not the publisher's original publication time. First detection is when our poller first saw an article; it is not proof of the exact moment the provider first made it available.
 - For approximately 500 Nifty 500 constituents, Upstox needs about 17 batches at 30 instruments per request. The collector requests up to 10 batches each minute, giving a calculated full-universe scan pass of about two minutes when scheduled runs complete and all requests succeed. This is only our polling-coverage calculation, not a guarantee of provider ingestion or Telegram delivery within two minutes.
 - Deployment runs an eight-request health latency benchmark. It measures the public health endpoint, not the end-to-end age of a news story.
 
