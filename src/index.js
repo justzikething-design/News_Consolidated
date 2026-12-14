@@ -367,7 +367,7 @@ export class MarketNewsStream {
     const r=await fetch("https://api.marketnewsapi.com/v1/usage",{headers:{accept:"application/json",authorization:"Bearer "+token}});
     const d=await r.json().catch(()=>({}));if(!r.ok||!d.data)throw Error("usage_http_"+r.status);
     plan=d.data.plan||"unknown";allowed=!!d.data.websocket?.allowed;
-    await this.state.storage.put({plan,websocketAllowed:allowed,planCheckedAt:now,usageSnapshot:{requestsToday:d.data.requests_today??null,dailyLimit:d.data.daily_limit??null,remainingToday:d.data.remaining_today??null}});
+    await Promise.all([this.state.storage.put("plan",plan),this.state.storage.put("websocketAllowed",allowed),this.state.storage.put("planCheckedAt",now),this.state.storage.put("usageSnapshot",{requestsToday:d.data.requests_today??null,dailyLimit:d.data.daily_limit??null,remainingToday:d.data.remaining_today??null})]);
    }
    if(plan!=="pro"||!allowed){await this.state.storage.put("status",{state:"delayed_plan_only",plan,reason:"MarketNewsAPI WebSocket requires Pro; REST free tier is delayed 15 minutes",checkedAt:new Date().toISOString()});return;}
    const channels=await this.buildChannels(token);await this.state.storage.put("subscriptionCount",channels.length);
