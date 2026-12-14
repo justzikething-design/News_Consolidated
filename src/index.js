@@ -76,7 +76,10 @@ function phrase(text,term){
  const escaped=p.replace(/[.*+?^$|(){}\[\]\\]/g,"\\$&");
  return new RegExp("(^|[^a-z0-9])"+escaped+"([^a-z0-9]|$)","i").test(text);
 }
+let stockMatcherCacheKey="",stockMatcherCacheFn=null;
 function buildStockMatcher(master){
+ const cacheKey=master.length+"|"+(master[0]?.symbol||"")+"|"+(master[master.length-1]?.symbol||"")+"|"+(master[0]?.name||"")+"|"+(master[master.length-1]?.name||"");
+ if(cacheKey===stockMatcherCacheKey&&stockMatcherCacheFn)return stockMatcherCacheFn;
  const aliases=new Map();
  const add=(term,stock)=>{const k=String(term||"").trim().toLowerCase();if(k.length>=3&&!aliases.has(k))aliases.set(k,stock);};
  for(const x of master){add(x.symbol,x);add(x.name,x);}
@@ -84,12 +87,14 @@ function buildStockMatcher(master){
  const terms=[...aliases.keys()].sort((a,b)=>b.length-a.length);
  const pattern=terms.map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|");
  const matcher=pattern?new RegExp("(^|[^a-z0-9])("+pattern+")(?=$|[^a-z0-9])","gi"):null;
- return item=>{
+ const matcherFn=item=>{
   const t=(item.title+" "+item.summary).toLowerCase(),found=new Map();
   for(const symbol of (item.symbols||[]))if(symbol)found.set(symbol,{symbol});
   if(matcher){matcher.lastIndex=0;let m;while((m=matcher.exec(t))!==null){const stock=aliases.get(m[2].toLowerCase());if(stock)found.set(stock.symbol,stock);if(found.size>=12)break;}}
   return [...found.values()].slice(0,8);
  };
+ stockMatcherCacheKey=cacheKey;stockMatcherCacheFn=matcherFn;
+ return matcherFn;
 }
 function classify(item,stocks){
  const t=(item.title+" "+item.summary).toLowerCase(),p=POS.filter(x=>t.includes(x)).length,n=NEG.filter(x=>t.includes(x)).length,h=HIGH.filter(x=>t.includes(x)).length;
@@ -444,8 +449,8 @@ export class MarketNewsStream {
   d.averageRunDurationMs=Math.round(d.durationTotalMs/d.runs);
   await this.state.storage.put(key,d);
   if(Array.isArray(stats.sentArticles)&&stats.sentArticles.length){
-   const archiveKey="archive:"+date,archive=await this.state.storage.get(archiveKey)||[],known=new Set(archive.map(x=>x.url));
-   for(const item of stats.sentArticles)if(!known.has(item.url)){archive.push(item);known.add(item.url);}
+   const archiveKey="archive:"+date,archive=await this.state.storage.get(archiveKey)||[],known=new Set(archive.map(x=>x.url||x.title));
+   for(const item of stats.sentArticles){const itemKey=item.url||item.title;if(!known.has(itemKey)){archive.push(item);known.add(itemKey);}}
    await this.state.storage.put(archiveKey,archive.slice(-1000));
   }
   const cleanupDate=await this.state.storage.get("lastArchiveCleanupDate");
