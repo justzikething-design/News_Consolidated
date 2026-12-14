@@ -212,15 +212,79 @@ async function fetchMarketaux(env){
  }catch(e){console.log("Marketaux request failed",String(e));return {items:[],requests:1,enabled:true,reason:"network_error"};}
 }
 
+
+async function drishtiGet(env,path,params={}){
+ const u=new URL("https://developers.manasija.in/v1"+path);
+ for(const [k,v] of Object.entries(params))if(v!==undefined&&v!==null&&v!=="")u.searchParams.set(k,String(v));
+ const r=await fetch(u.toString(),{headers:{"accept":"application/json","X-API-Key":env.DRISHTI_API_KEY}});
+ const d=await r.json().catch(()=>({}));
+ return {ok:r.ok,status:r.status,data:d};
+}
+async function fetchDrishti(env){
+ if(!env.DRISHTI_API_KEY)return {items:[],requests:0,enabled:false,reason:"token_missing",creditsEstimated:0};
+ const now=new Date(),day=now.toISOString().slice(0,10),dailyKey="drishti:estimated-credits:"+day;
+ let estimated=Number(await env.NEWS_SENT.get(dailyKey)||0);
+ if(!Number.isFinite(estimated))estimated=0;
+ let balance=Number(await env.NEWS_SENT.get("drishti:usage-snapshot"));
+ let usageRequests=0,requests=0,newsItems=0,announcementItems=0,errors=[];
+ const lastUsage=Number(await env.NEWS_SENT.get("drishti:last-usage-check")||0);
+ if(!Number.isFinite(balance)||!lastUsage||now.getTime()-lastUsage>6*60*60*1000){
+  const u=await drishtiGet(env,"/account/usage");usageRequests++;
+  if(u.ok&&u.data?.data){
+   balance=Number(u.data.data.balance);
+   if(Number.isFinite(balance))await env.NEWS_SENT.put("drishti:usage-snapshot",String(balance),{expirationTtl:604800});
+   await env.NEWS_SENT.put("drishti:last-usage-check",String(now.getTime()),{expirationTtl:604800});
+  }else errors.push("usage_http_"+u.status);
+ }
+ if((Number.isFinite(balance)&&balance<=100)||estimated>=28){
+  return {items:[],requests:usageRequests,enabled:true,reason:Number.isFinite(balance)&&balance<=100?"credit_reserve":"daily_credit_budget",creditsEstimated:estimated,balance:Number.isFinite(balance)?balance:null,newsItems,announcementItems,errors};
+ }
+ const out=[];
+ const newsSlot=Math.floor(now.getUTCHours()/2),newsSlotKey="drishti:news-slot:"+day+":"+newsSlot;
+ if(!(await env.NEWS_SENT.get(newsSlotKey))&&estimated<28){
+  await env.NEWS_SENT.put(newsSlotKey,"1",{expirationTtl:172800});
+  const n=await drishtiGet(env,"/news",{from:new Date(now.getTime()-3*60*60*1000).toISOString(),limit:50,page:1});
+  requests++;
+  if(n.ok&&Array.isArray(n.data?.data)){
+   newsItems=n.data.data.length;
+   for(const a of n.data.data){
+    const url=a.link||a.article_link||a.url||"";
+    if(!a.title||!/^https?:\/\//i.test(url))continue;
+    out.push({title:a.specific_title||a.title,url,published:a.date||a.published_at||"",summary:a.long_summary||a.summary||"",source:"Drishti · "+(a.source||"market news"),symbols:a.symbol?[a.symbol]:[],company:a.company||"",providerId:a.id||""});
+   }
+   if(newsItems>0)estimated+=1;
+  }else errors.push("news_http_"+n.status);
+ }
+ const annSlot=Math.floor(now.getUTCHours()/6),annSlotKey="drishti:announcements-slot:"+day+":"+annSlot;
+ if(!(await env.NEWS_SENT.get(annSlotKey))&&estimated<28){
+  await env.NEWS_SENT.put(annSlotKey,"1",{expirationTtl:172800});
+  const categories=["Acquisition","Award/Receipt of Order","Bonus Issue","Buyback","Capex/Expansion","Change in Management","Dividend","Issue of Securities","Merger","Penalty","Regulatory Approval","Stock Split","Unaudited Financial Results","Liquidation/Insolvency","Litigation","SAST/Insider Trading","Outcome of Board Meeting","Intimation of proposal of IPO of Subsidiary"];
+  const a=await drishtiGet(env,"/announcements",{from:new Date(now.getTime()-7*60*60*1000).toISOString(),limit:4,page:1,detailed:false,categories:categories.join(",")});
+  requests++;
+  if(a.ok&&Array.isArray(a.data?.data)){
+   announcementItems=a.data.data.length;
+   for(const x of a.data.data){
+    const symbol=(x.symbol||"").trim().toUpperCase();
+    const title=[x.company_name||symbol||"Listed company",x.category||"Corporate announcement"].filter(Boolean).join(" — ");
+    const url=x.attachment_url||x.link||x.url||"";
+    out.push({title,url,published:x.date||"",summary:x.summary||"",source:"Drishti · Corporate announcement",symbols:symbol?[symbol]:[],company:x.company_name||"",providerId:x.id||"",dedupKey:x.id?"drishti-announcement:"+x.id:""});
+   }
+   estimated+=announcementItems;
+  }else errors.push("announcements_http_"+a.status);
+ }
+ await env.NEWS_SENT.put(dailyKey,String(estimated),{expirationTtl:172800});
+ return {items:out,requests:requests+usageRequests,enabled:true,reason:errors.length?errors.join(","):"ok",creditsEstimated:estimated,balance:Number.isFinite(balance)?balance:null,newsItems,announcementItems,errors};
+}
+
 async function digest(value){const bytes=new TextEncoder().encode(value),hash=await crypto.subtle.digest("SHA-256",bytes);return "news:"+Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,"0")).join("");}
 async function run(env){
  if(!env.NEWS_SENT)throw Error("Missing NEWS_SENT KV binding.");
  const [feeds,gdelt,master]=await Promise.all([Promise.all(FEEDS.map(fetchFeed)),fetchGdelt(),getEquityMaster(env)]);
- const [upstox,marketaux]=await Promise.all([fetchUpstox(env,master),fetchMarketaux(env)]);
- const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
+ const [upstox,marketaux,drishti]=await Promise.all([fetchUpstox(env,master),fetchMarketaux(env),fetchDrishti(env)]);
+ const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
  const seen=new Set();let sent=0,skipped=0,failed=0,eligible=0;
  for(const item of all){
-  if(sent>=MAX_ALERTS)break;const key=await digest(item.url||item.title);if(seen.has(key)){skipped++;continue;}seen.add(key);
+  if(sent>=MAX_ALERTS)break;const key=await digest(item.dedupKey||item.url||item.title);if(seen.has(key)){skipped++;continue;}seen.add(key);
   if(await env.NEWS_SENT.get(key)){skipped++;continue;}
   const stocks=matchStocks(item,master),c=classify(item,stocks);
   if(!c.broad&&!stocks.length){skipped++;continue;}
@@ -229,7 +293,7 @@ async function run(env){
   try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});sent++;}
   catch(e){failed++;console.log("Alert delivery failed",String(e));}
  }
- const stats={time:new Date().toISOString(),feeds:FEEDS.length,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,eligible,sent,skipped,failed};
+ const stats={time:new Date().toISOString(),feeds:FEEDS.length,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,eligible,sent,skipped,failed};
  await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
@@ -237,7 +301,7 @@ export default {
  async scheduled(controller,env,ctx){ctx.waitUntil(run(env).catch(e=>console.error("Scheduled run failed",e)));},
  async fetch(request,env){
   const u=new URL(request.url);
-  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
+  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,drishtiConfigured:!!env.DRISHTI_API_KEY,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
   if(u.pathname==="/run"&&request.method==="POST"){
    if(!env.ADMIN_KEY||request.headers.get("authorization")!=="Bearer "+env.ADMIN_KEY)return new Response("Unauthorized",{status:401});
    try{return Response.json(await run(env));}catch(e){return Response.json({ok:false,error:String(e)},{status:500});}
