@@ -24,7 +24,7 @@ const POS=["profit rises","profit jumps","beats estimates","order win","wins ord
 const NEG=["profit falls","loss widens","misses estimates","downgrade","probe","investigation","penalty","fine","fraud","default","resigns","resignation","plant shutdown","rating cut","ban","recall"];
 const HIGH=["rbi","sebi","supreme court","union budget","interest rate","repo rate","inflation","sanction","war","tariff","regulation","results","earnings","fraud","default","merger","acquisition","insolvency","block deal","stake sale","order win","ipo"];
 const MARKET=/nifty|sensex|stock market|equity market|rbi|sebi|repo rate|inflation|crude oil|rupee|union budget|government policy|geopolit|tariff|monsoon|interest rate|market regulator|listed company|stock exchange/i;
-const MASTER_KEY="system:equity-master:v4", MASTER_TTL=86400, MAX_ALERTS=18;
+const MASTER_KEY="system:equity-master:v5", MASTER_TTL=86400, MAX_ALERTS=18;
 
 function decode(s=""){return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([\da-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16)));}
 function clean(s=""){return decode(s).replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();}
@@ -71,6 +71,19 @@ async function getEquityMaster(env){
    for(const row of rows.slice(1)){const symbol=(row[si]||"").trim().toUpperCase(),name=(row[ni]||"").trim(),isin=ii>=0?(row[ii]||"").trim().toUpperCase():"";if(symbol&&name&&symbol.length<31&&name.length<121)out.push({symbol,name,isin:/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)?isin:"",exchange:src.exchange});}
    diag.parsed=out.filter(x=>x.exchange===src.exchange).length;diagnostics.push(diag);
   }catch(e){const diag={exchange:src.exchange,error:String(e).slice(0,180)};diagnostics.push(diag);console.log("Equity master unavailable",src.exchange,diag.error);}
+ }
+ const currentBse=out.filter(x=>x.exchange==="BSE").length;
+ if(currentBse<1000){
+  try{
+   const r=await fetch("https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz",{headers:{"user-agent":"NewsConsolidated/2.0","accept":"application/gzip,application/json,*/*"}});
+   if(!r.ok)throw Error("HTTP "+r.status);
+   const encoding=(r.headers.get("content-encoding")||"").toLowerCase();
+   const body=encoding.includes("gzip")?await r.text():await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).text();
+   const parsed=JSON.parse(body),rows=Array.isArray(parsed)?parsed:(Array.isArray(parsed.data)?parsed.data:[]);
+   let added=0;
+   for(const x of rows){if(x.segment!=="BSE_EQ"&&x.exchange!=="BSE")continue;const symbol=String(x.trading_symbol||x.symbol||"").trim().toUpperCase(),name=String(x.name||x.short_name||"").trim(),isin=String(x.isin||"").trim().toUpperCase();if(symbol&&name&&symbol.length<31&&name.length<121){out.push({symbol,name,isin:/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)?isin:"",exchange:"BSE"});added++;}}
+   diagnostics.push({exchange:"BSE_UPSTOX_JSON",httpStatus:r.status,bytes:body.length,rows:rows.length,parsed:added});
+  }catch(e){diagnostics.push({exchange:"BSE_UPSTOX_JSON",error:String(e).slice(0,180)});console.log("Upstox BSE master fallback unavailable",String(e));}
  }
  const unique=[...new Map(out.map(x=>[x.exchange+"|"+x.symbol,x])).values()];unique.sourceDiagnostics=diagnostics;
  if(unique.length>100)await env.NEWS_SENT.put(MASTER_KEY,JSON.stringify({items:unique,sourceDiagnostics:diagnostics}),{expirationTtl:MASTER_TTL});
