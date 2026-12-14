@@ -17,6 +17,11 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - CNBC-TV18 Markets and Business RSS.
 - Zerodha Pulse RSS, a multi-publisher Indian business and market-news aggregator.
 - Moneycontrol Markets RSS.
+- Economic Times RSS: Stocks & Markets, Economy, Industry, and Banking/Finance.
+- Business Standard RSS: Markets and Companies.
+- India Today Economy RSS.
+- The Hindu RSS: Business, Economy, and Markets.
+- Google News discovery feed for Times Now coverage (domain-filtered; not a direct Times Now RSS feed).
 - RBI official press-release and notification RSS.
 - SEBI official press releases, circulars and orders RSS.
 - Press Information Bureau (PIB) Government of India press-release RSS.
@@ -62,7 +67,6 @@ The repository workflow handles KV namespace provisioning. Do not commit tokens,
 - The current explanation and sentiment pipeline is rules-based. High-confidence numerical extraction, full filing/PDF parsing, source cross-checking, story clustering, corrections tracking, personalised subscriptions and a public detailed-story page remain future development work.
 - Do not treat the alerts as investment advice or as a substitute for the original filing/report.
 - Respect publisher terms, access restrictions and attribution requirements. The service links to sources and does not republish full articles.
-- Economic Times and Livemint RSS feeds are not included in public-channel distribution because their published RSS terms restrict use to personal, non-commercial reading unless separate permission/licensing is obtained.
 - Economic Times and Livemint RSS feeds are not included in public-channel distribution because their published RSS terms restrict use to personal, non-commercial reading unless separate permission/licensing is obtained.
 
 ## WhatsApp
@@ -140,4 +144,4 @@ Cloudflare's published Free allowances are 100,000 KV reads/day and 1,000 KV wri
 
 ### Publisher feed permissions
 
-Some well-known publishers make RSS available for personal, non-commercial reading only. The Economic Times, Times of India, India Today and NDTV expressly restrict commercial/public redistribution or syndication without permission; The Hindu Group also restricts public/commercial reuse. These feeds are therefore not added to the public Telegram redistribution pipeline without written permission/licensing. Times Now's official RSS endpoint and redistribution terms could not be verified, so it is not represented as an active source. Business Standard publishes an RSS directory, but its terms restrict automated collection and content reuse without prior written consent; its feeds are excluded from the public channel until permission is obtained. The current channel pipeline prioritizes exchange, regulator and government primary sources, alongside other feeds whose use must remain within their applicable terms.
+The collector now includes Economic Times, Business Standard, India Today and The Hindu RSS feeds, plus Google News discovery for Times Now coverage. Inclusion in the private bot's ingestion pipeline does not itself grant rights to redistribute publisher content publicly. The Economic Times and India Today RSS terms restrict use to personal/non-commercial use without permission; The Hindu Group also restricts public/commercial reuse. Business Standard's terms restrict automated collection and reuse without prior written consent. Times Now is currently represented through a Google News domain-filtered discovery feed, not a verified direct Times Now RSS endpoint. The operator is responsible for obtaining and maintaining any required permissions/licences before enabling public redistribution, and for complying with each publisher's attribution, linking, retention and access requirements. The Worker sends short alert summaries/headlines with a direct source link; it does not intentionally republish full articles.
