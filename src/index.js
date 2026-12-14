@@ -225,15 +225,15 @@ async function fetchDrishti(env){
  const now=new Date(),day=now.toISOString().slice(0,10),dailyKey="drishti:estimated-credits:"+day;
  let estimated=Number(await env.NEWS_SENT.get(dailyKey)||0);
  if(!Number.isFinite(estimated))estimated=0;
- let balance=Number(await env.NEWS_SENT.get("drishti:usage-snapshot"));
+ const balanceRaw=await env.NEWS_SENT.get("drishti:usage-snapshot");\n let balance=balanceRaw===null?NaN:Number(balanceRaw);
  let usageRequests=0,requests=0,newsItems=0,announcementItems=0,errors=[];
  const lastUsage=Number(await env.NEWS_SENT.get("drishti:last-usage-check")||0);
  if(!Number.isFinite(balance)||!lastUsage||now.getTime()-lastUsage>6*60*60*1000){
   const u=await drishtiGet(env,"/account/usage");usageRequests++;
+  await env.NEWS_SENT.put("drishti:last-usage-check",String(now.getTime()),{expirationTtl:604800});
   if(u.ok&&u.data?.data){
    balance=Number(u.data.data.balance);
    if(Number.isFinite(balance))await env.NEWS_SENT.put("drishti:usage-snapshot",String(balance),{expirationTtl:604800});
-   await env.NEWS_SENT.put("drishti:last-usage-check",String(now.getTime()),{expirationTtl:604800});
   }else errors.push("usage_http_"+u.status);
  }
  if((Number.isFinite(balance)&&balance<=100)||estimated>=28){
