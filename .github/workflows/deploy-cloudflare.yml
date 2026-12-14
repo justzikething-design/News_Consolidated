@@ -154,9 +154,10 @@ jobs:
           echo "Scheduled ingestion cycle is fresh and produced valid metrics with no Telegram delivery failures."
 
       - name: Verify reports, alert archive and company lookup
+        timeout-minutes: 2
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error \
+          curl --fail --silent --show-error --max-time 20 \
             "https://news-consolidated.cheraibarath6.workers.dev/reports?days=7" \
             --output reports-test.json
           jq -e '.ok == true and .timezone == "Asia/Kolkata"' reports-test.json >/dev/null
