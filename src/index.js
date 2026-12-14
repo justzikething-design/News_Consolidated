@@ -135,11 +135,24 @@ function classify(item,stocks){
  return {sentiment:p>n?"POSITIVE":n>p?"NEGATIVE":"UNCLEAR",impact,broad:MARKET.test(t),stocks};
 }
 function parsePublished(value){
- if(!value)return null;
+ if(value===null||value===undefined||value==="")return null;
+ if(typeof value==="number"||(typeof value==="string"&&/^\d{10,13}$/.test(value.trim()))){
+  const n=Number(value);const ms=n<1e12?n*1000:n;return Number.isFinite(ms)?new Date(ms):null;
+ }
  const raw=String(value).trim();
- const isoWithoutZone=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw);
- const ms=Date.parse(isoWithoutZone?raw+"+05:30":raw);
+ // Exchange/provider wall-clock timestamps without a zone are Indian local time.
+ const noZone=/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw);
+ const normalized=noZone?raw.replace(" ","T")+"+05:30":raw;
+ const ms=Date.parse(normalized);
  return Number.isFinite(ms)?new Date(ms):null;
+}
+const LIVE_NEWS_MAX_AGE_MS=30*60*1000;
+const LIVE_NEWS_FUTURE_TOLERANCE_MS=2*60*1000;
+function isCurrentNews(item,now=Date.now()){
+ const published=parsePublished(item.published);
+ if(!published)return false; // no timestamp: cannot verify that it is live
+ const age=now-published.getTime();
+ return age>=-LIVE_NEWS_FUTURE_TOLERANCE_MS&&age<=LIVE_NEWS_MAX_AGE_MS;
 }
 function isUsefulNews(item){
  const title=clean(item.title||"").toLowerCase(),summary=clean(item.summary||"").toLowerCase();
@@ -416,7 +429,10 @@ async function run(env,stateStorage=null){
  const [feedResults,gdelt,master]=await Promise.all([mapLimit(FEEDS,4,fetchFeed),fetchGdelt(),getEquityMaster(env)]);
  const feeds=feedResults.map(x=>x||[]);
  const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
- const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
+ const collected=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items];
+ const nowMs=Date.now();
+ const all=collected.filter(item=>isCurrentNews(item,nowMs)).sort((a,b)=>parsePublished(b.published)-parsePublished(a.published));
+ const staleItemsFiltered=collected.length-all.length;
  const stockMatcher=buildStockMatcher(master);
  const dailyAlertDate=indiaDate(),dailyCounter=stateStorage?await stateStorage.get("dailyAlertCounter"):null;let dailyAlertsUsed=dailyCounter?.date===dailyAlertDate?Number(dailyCounter.count)||0:0,dailyAlertCapReached=false;
  const seen=new Set(),seenHeadlines=[];const companyCounts={};const sentArticles=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
@@ -443,7 +459,7 @@ async function run(env,stateStorage=null){
  const ages=all.map(x=>{const t=Date.parse(x.published||"");return Number.isFinite(t)?(Date.now()-t)/60000:null;}).filter(x=>x!==null&&x>=0).sort((a,b)=>a-b);
  const medianAge=ages.length?(ages.length%2?ages[(ages.length-1)/2]:(ages[ages.length/2-1]+ages[ages.length/2])/2):null;
  const equityMasterByExchange={};for(const x of master)equityMasterByExchange[x.exchange]=(equityMasterByExchange[x.exchange]||0)+1;const equityMasterDiagnostics=master.sourceDiagnostics||[];
- const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,equityMasterByExchange,equityMasterDiagnostics,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsQuery:marketnews.query||null,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,dailyAlertsUsed,dailyAlertCap:DAILY_ALERT_CAP,dailyAlertCapReached,companyCounts,sentArticles};
+ const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,equityMasterByExchange,equityMasterDiagnostics,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsQuery:marketnews.query||null,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,receivedItems:collected.length,staleItemsFiltered,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,dailyAlertsUsed,dailyAlertCap:DAILY_ALERT_CAP,dailyAlertCapReached,companyCounts,sentArticles};
  if(stateStorage)await stateStorage.put("lastRunStats",stats);else await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
