@@ -81,3 +81,19 @@ jobs:
           if [ -n "${ADMIN_KEY:-}" ]; then
             printf '%s' "$ADMIN_KEY" | wrangler secret put ADMIN_KEY
           fi
+
+      - name: Send one-time Telegram delivery test
+        if: contains(github.event.head_commit.message, '[telegram-test]')
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+            echo "Telegram secrets are missing."
+            exit 1
+          fi
+          curl --fail-with-body --silent --show-error \
+            -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
+            -H "Content-Type: application/json" \
+            --data "$(jq -n --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "✅ News Consolidated: Telegram delivery test successful. Cloudflare Worker deployment and Telegram connection are configured." '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
