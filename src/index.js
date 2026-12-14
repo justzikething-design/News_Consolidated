@@ -363,7 +363,7 @@ export class MarketNewsStream {
   this.connecting=true;
   try{
    const now=Date.now(),last=Number(await this.state.storage.get("planCheckedAt")||0);let plan=await this.state.storage.get("plan"),allowed=await this.state.storage.get("websocketAllowed");
-   if(!plan||now-last>6*60*60*1000){
+   if(!plan||now-last>5*60*1000){
     const r=await fetch("https://api.marketnewsapi.com/v1/usage",{headers:{accept:"application/json",authorization:"Bearer "+token}});
     const d=await r.json().catch(()=>({}));if(!r.ok||!d.data)throw Error("usage_http_"+r.status);
     plan=d.data.plan||"unknown";allowed=!!d.data.websocket?.allowed;
