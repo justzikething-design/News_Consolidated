@@ -225,7 +225,8 @@ async function fetchDrishti(env){
  const now=new Date(),day=now.toISOString().slice(0,10),dailyKey="drishti:estimated-credits:"+day;
  let estimated=Number(await env.NEWS_SENT.get(dailyKey)||0);
  if(!Number.isFinite(estimated))estimated=0;
- const balanceRaw=await env.NEWS_SENT.get("drishti:usage-snapshot");\n let balance=balanceRaw===null?NaN:Number(balanceRaw);
+ const balanceRaw=await env.NEWS_SENT.get("drishti:usage-snapshot");
+ let balance=balanceRaw===null?NaN:Number(balanceRaw);
  let usageRequests=0,requests=0,newsItems=0,announcementItems=0,errors=[];
  const lastUsage=Number(await env.NEWS_SENT.get("drishti:last-usage-check")||0);
  if(!Number.isFinite(balance)||!lastUsage||now.getTime()-lastUsage>6*60*60*1000){
