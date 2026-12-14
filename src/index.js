@@ -189,7 +189,7 @@ function isExplainerUrl(value=""){
   const u=new URL(value),path=u.pathname.toLowerCase();
   if(u.protocol!=="http:"&&u.protocol!=="https:")return false;
   if(/\.(xml|rss|atom|pdf|docx?|xlsx?|zip)$/i.test(path))return false;
-  if(path.includes("/rss/")||path.includes("/feed/")||path.includes("/feeds/"))return false;
+  if((path.includes("/rss/")&&!path.includes("/rss/articles/"))||path.includes("/feed/")||path.includes("/feeds/"))return false;
   return true;
  }catch{return false;}
 }
