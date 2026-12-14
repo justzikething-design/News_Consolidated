@@ -62,3 +62,14 @@ WhatsApp is not included in this Telegram-first release. Official WhatsApp Busin
 ## License
 
 MIT. See LICENSE.
+
+## Real-time delivery
+
+- A Durable Object maintains a persistent outbound MarketNewsAPI WebSocket connection when the account's `/v1/usage` endpoint confirms a Pro plan with WebSocket access.
+- The stream subscribes to up to 160 provider-tagged tickers that intersect the NSE/BSE equity master, plus India-market keywords and press-release/legal channels (maximum 200 channels).
+- Live article messages pass through the same symbol-matching, headline/URL deduplication, impact classification and Telegram formatting pipeline.
+- The free MarketNewsAPI plan has a 15-minute delay and does not allow WebSocket. The Worker detects this and reports `delayed_plan_only`; it will not falsely claim real-time operation.
+- The Durable Object checks/reconnects on a one-minute alarm. Cloudflare outbound connections keep a Durable Object active for up to 15 minutes per pending operation; periodic alarms re-check the connection. This is best-effort infrastructure, not an SLA.
+- The existing one-minute RSS/Upstox/GDELT collection remains a fallback. Provider publication/ingestion latency still applies.
+
+MarketNewsAPI documentation: https://marketnewsapi.com/docs/websocket and https://marketnewsapi.com/docs/usage. Cloudflare Durable Objects: https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/.
