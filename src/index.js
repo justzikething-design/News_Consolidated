@@ -217,28 +217,30 @@ async function fetchMarketNewsREST(env){
  const token=env.MARKETNEWSAPI_KEY;
  if(!token)return {items:[],requests:0,enabled:false,reason:"token_missing",delayedMinutes:null};
  const now=new Date(),day=now.toISOString().slice(0,10),slot=Math.floor(now.getTime()/(30*60*1000));
+ const queries=["India","NSE","BSE","Nifty","Sensex","RBI","SEBI","rupee","crude","inflation","IPO","earnings","dividend","buyback","acquisition","merger","order win","block deal","bulk deal","shareholding","pledge","default","fraud","tariff"];
+ const query=queries[slot%queries.length];
  const slotKey="marketnews:rest:slot:"+slot,dailyKey="marketnews:rest:daily:"+day;
- if(await env.NEWS_SENT.get(slotKey))return {items:[],requests:0,enabled:true,reason:"slot_already_used",delayedMinutes:15};
+ if(await env.NEWS_SENT.get(slotKey))return {items:[],requests:0,enabled:true,reason:"slot_already_used",delayedMinutes:15,query};
  const used=Number(await env.NEWS_SENT.get(dailyKey)||0);
- if(!Number.isFinite(used)||used>=48)return {items:[],requests:0,enabled:true,reason:"daily_safety_cap",delayedMinutes:15};
+ if(!Number.isFinite(used)||used>=48)return {items:[],requests:0,enabled:true,reason:"daily_safety_cap",delayedMinutes:15,query};
  await env.NEWS_SENT.put(slotKey,"1",{expirationTtl:172800});
  await env.NEWS_SENT.put(dailyKey,String(used+1),{expirationTtl:172800});
  const u=new URL("https://api.marketnewsapi.com/v1/news");
  u.searchParams.set("category","stocks,macro");
- u.searchParams.set("q","India");
+ u.searchParams.set("q",query);
  u.searchParams.set("limit","100");
  u.searchParams.set("sort","published_desc");
  u.searchParams.set("from",new Date(now.getTime()-3*60*60*1000).toISOString());
  try{
   const r=await fetch(u.toString(),{headers:{accept:"application/json",authorization:"Bearer "+token}});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok||!Array.isArray(d.data))return {items:[],requests:1,enabled:true,reason:"http_"+r.status,delayedMinutes:d.meta?.delayed_minutes??15};
+  if(!r.ok||!Array.isArray(d.data))return {items:[],requests:1,enabled:true,reason:"http_"+r.status,delayedMinutes:d.meta?.delayed_minutes??15,query};
   const items=d.data.map(a=>{
    const symbols=[...(Array.isArray(a.tickers)?a.tickers:[]),...(Array.isArray(a.listings)?a.listings.map(x=>x.symbol):[]),...(Array.isArray(a.entities)?a.entities.map(x=>x.symbol):[])].filter(Boolean).map(x=>String(x).trim().toUpperCase());
    return {title:a.title||"",url:a.url||"",published:a.published_at||a.ingested_at||"",summary:a.summary||a.snippet||a.body||"",source:"MarketNewsAPI · "+(a.publisher||a.source?.name||"market news"),symbols:[...new Set(symbols)],providerId:a.id||""};
   }).filter(a=>a.title&&/^https?:\/\//i.test(a.url));
-  return {items,requests:1,enabled:true,reason:"ok",delayedMinutes:d.meta?.delayed_minutes??15};
- }catch(e){console.log("MarketNewsAPI REST request failed",String(e));return {items:[],requests:1,enabled:true,reason:"request_error",delayedMinutes:15};}
+  return {items,requests:1,enabled:true,reason:"ok",delayedMinutes:d.meta?.delayed_minutes??15,query};
+ }catch(e){console.log("MarketNewsAPI REST request failed",String(e));return {items:[],requests:1,enabled:true,reason:"request_error",delayedMinutes:15,query};}
 }
 
 async function fetchMarketaux(env){
@@ -406,7 +408,7 @@ async function run(env,stateStorage=null){
  const ages=all.map(x=>{const t=Date.parse(x.published||"");return Number.isFinite(t)?(Date.now()-t)/60000:null;}).filter(x=>x!==null&&x>=0).sort((a,b)=>a-b);
  const medianAge=ages.length?(ages.length%2?ages[(ages.length-1)/2]:(ages[ages.length/2-1]+ages[ages.length/2])/2):null;
  const equityMasterByExchange={};for(const x of master)equityMasterByExchange[x.exchange]=(equityMasterByExchange[x.exchange]||0)+1;const equityMasterDiagnostics=master.sourceDiagnostics||[];
- const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,equityMasterByExchange,equityMasterDiagnostics,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,companyCounts,sentArticles};
+ const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,equityMasterByExchange,equityMasterDiagnostics,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsQuery:marketnews.query||null,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,companyCounts,sentArticles};
  if(stateStorage)await stateStorage.put("lastRunStats",stats);else await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
