@@ -141,8 +141,8 @@ function buildStockMatcher(master){
   known.set(symbol,stock);if(symbol.length>=2)aliases.set(symbol.toLowerCase(),stock);add(x.name,stock);
  }
  for(const [symbol,names] of Object.entries(STARTER)){
-  const stock=known.get(symbol)||{symbol};
-  if(!known.has(symbol))known.set(symbol,stock);
+  const stock=known.get(symbol);
+  if(!stock)continue; // Starter aliases are allowed only when the symbol is in the selected Nifty 500 universe.
   if(symbol.length>=4)aliases.set(symbol.toLowerCase(),stock);
   for(const name of names)add(name,stock);
  }
@@ -609,7 +609,10 @@ async function processLiveArticle(env,a){
  item=await ensureReadableArticle(item);if(!item)return {sent:false,reason:"no_readable_article_link"};
  const key=await digest(item.url),titleNorm=normalizeHeadline(title),titleKey=await digest("headline:"+titleNorm);
  if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey))return {sent:false,reason:"duplicate"};
- const master=await getEquityMaster(env),stocks=buildStockMatcher(master)(item),c=classify(item,stocks);
+ const [master,nifty500]=await Promise.all([getEquityMaster(env),getNifty500Constituents(env)]);
+ const nifty500Master=master.filter(x=>x.exchange==="NSE"&&nifty500.symbols.has(x.symbol));
+ item.firstSeenAt=new Date().toISOString();
+ const stocks=buildStockMatcher(nifty500Master)(item),c=classify(item,stocks);
  if(!isUsefulNews(item))return {sent:false,reason:"low_information_item"};
  if(!c.broad&&!stocks.length)return {sent:false,reason:"not_india_relevant"};
  try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});
@@ -694,7 +697,9 @@ export class MarketNewsStream {
  }
  async buildChannels(token){
   const cache=await this.state.storage.get("channelsCache");if(cache&&Date.now()-cache.at<24*60*60*1000)return cache.channels;
-  const master=await getEquityMaster(this.env);const known=new Set([...master.map(x=>x.symbol),...Object.keys(STARTER)]);let tickerChannels=[];
+  const [master,nifty500]=await Promise.all([getEquityMaster(this.env),getNifty500Constituents(this.env,this.state.storage)]);
+  const nifty500Master=master.filter(x=>x.exchange==="NSE"&&nifty500.symbols.has(x.symbol));
+  const known=new Set(nifty500Master.map(x=>x.symbol));let tickerChannels=[];
   try{const r=await fetch("https://api.marketnewsapi.com/v1/tickers?category=stocks",{headers:{accept:"application/json",authorization:"Bearer "+token}});if(r.ok){const d=await r.json();tickerChannels=(d.data||[]).filter(x=>known.has(String(x.symbol||"").toUpperCase())).sort((a,b)=>(b.articles||0)-(a.articles||0)).slice(0,160).map(x=>"ticker:"+String(x.symbol).toUpperCase());}}catch(e){console.log("MarketNewsAPI ticker catalogue failed",String(e));}
   const keywords=["India","NSE","BSE","Nifty","Sensex","RBI","SEBI","rupee","crude","inflation","tariff","budget","monsoon","earnings","results","dividend","buyback","IPO","order win","acquisition","merger","block deal","bulk deal","insider trading","shareholding","pledge","regulatory","Supreme Court","government","India stock market","corporate action","guidance","default","fraud","insolvency"];
   const channels=[...new Set([...tickerChannels,...keywords.map(x=>"keyword:"+x),"type:press_release","type:legal"])].slice(0,200);
@@ -712,7 +717,7 @@ export default {
  async scheduled(controller,env,ctx){if(env.MARKETNEWS_STREAM){const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");ctx.waitUntil(env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/ingest").then(async r=>{if(!r.ok)throw Error("Ingestion coordinator HTTP "+r.status);}).catch(e=>console.error("Scheduled ingestion failed",e)));}else{ctx.waitUntil(run(env).catch(e=>console.error("Scheduled run failed",e)));}},
  async fetch(request,env){
   const u=new URL(request.url);
-  if(u.pathname==="/health"){const snapshot=env.NEWS_SENT?await env.NEWS_SENT.get("system:health-snapshot","json"):null;const fallbackLastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;const lastRun=snapshot?.lastRunStats||fallbackLastRun;const marketnewsStream=snapshot?{status:snapshot.status,plan:snapshot.plan,ingestion:snapshot.ingestion,snapshotUpdatedAt:snapshot.updatedAt}:null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute through a serialized Durable Object coordinator",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,marketnewsapiConfigured:!!env.MARKETNEWSAPI_KEY,marketnewsStream,drishtiConfigured:!!env.DRISHTI_API_KEY,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
+  if(u.pathname==="/health"){const snapshot=env.NEWS_SENT?await env.NEWS_SENT.get("system:health-snapshot","json"):null;const fallbackLastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;const lastRun=snapshot?.lastRunStats||fallbackLastRun;const marketnewsStream=snapshot?{status:snapshot.status,plan:snapshot.plan,ingestion:snapshot.ingestion,snapshotUpdatedAt:snapshot.updatedAt}:null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute through a serialized Durable Object coordinator",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,marketnewsapiConfigured:!!env.MARKETNEWSAPI_KEY,marketnewsStream,drishtiConfigured:!!env.DRISHTI_API_KEY,lastRun,coverage:"Nifty 500 constituent news plus NSE/BSE corporate announcements, macro and regulatory updates",time:new Date().toISOString()});}
   if(u.pathname==="/stream-status"&&env.MARKETNEWS_STREAM){const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");return env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/status");}
   if(["/reports","/archive","/company"].includes(u.pathname)&&env.MARKETNEWS_STREAM){const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");return env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal"+u.pathname+u.search);}
   if(u.pathname==="/run"&&request.method==="POST"){
