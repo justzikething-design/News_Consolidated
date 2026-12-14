@@ -316,14 +316,14 @@ async function fetchDrishti(env){
    if(Number.isFinite(balance))await env.NEWS_SENT.put("drishti:usage-snapshot",String(balance),{expirationTtl:604800});
   }else errors.push("usage_http_"+u.status);
  }
- if((Number.isFinite(balance)&&balance<=100)||estimated>=28){
+ if((Number.isFinite(balance)&&balance<=100)||estimated>=10){
   return {items:[],requests:usageRequests,enabled:true,reason:Number.isFinite(balance)&&balance<=100?"credit_reserve":"daily_credit_budget",creditsEstimated:estimated,balance:Number.isFinite(balance)?balance:null,newsItems,announcementItems,errors};
  }
  const out=[];
- const newsSlot=Math.floor(now.getUTCHours()/2),newsSlotKey="drishti:news-slot:"+day+":"+newsSlot;
- if(!(await env.NEWS_SENT.get(newsSlotKey))&&estimated<28){
+ const newsSlot=Math.floor(now.getUTCHours()/4),newsSlotKey="drishti:news-slot:"+day+":"+newsSlot;
+ if(!(await env.NEWS_SENT.get(newsSlotKey))&&estimated<10){
   await env.NEWS_SENT.put(newsSlotKey,"1",{expirationTtl:172800});
-  const n=await drishtiGet(env,"/news",{from:new Date(now.getTime()-3*60*60*1000).toISOString(),limit:50,page:1});
+  const n=await drishtiGet(env,"/news",{from:new Date(now.getTime()-5*60*60*1000).toISOString(),limit:50,page:1});
   requests++;
   if(n.ok&&Array.isArray(n.data?.data)){
    newsItems=n.data.data.length;
@@ -335,11 +335,11 @@ async function fetchDrishti(env){
    if(newsItems>0)estimated+=1;
   }else errors.push("news_http_"+n.status);
  }
- const annSlot=Math.floor(now.getUTCHours()/6),annSlotKey="drishti:announcements-slot:"+day+":"+annSlot;
- if(!(await env.NEWS_SENT.get(annSlotKey))&&estimated<28){
+ const annSlot=Math.floor(now.getUTCHours()/12),annSlotKey="drishti:announcements-slot:"+day+":"+annSlot;
+ if(!(await env.NEWS_SENT.get(annSlotKey))&&estimated<10){
   await env.NEWS_SENT.put(annSlotKey,"1",{expirationTtl:172800});
   const categories=["Acquisition","Award/Receipt of Order","Bonus Issue","Buyback","Capex/Expansion","Change in Management","Dividend","Issue of Securities","Merger","Penalty","Regulatory Approval","Stock Split","Unaudited Financial Results","Liquidation/Insolvency","Litigation","SAST/Insider Trading","Outcome of Board Meeting","Intimation of proposal of IPO of Subsidiary"];
-  const a=await drishtiGet(env,"/announcements",{from:new Date(now.getTime()-7*60*60*1000).toISOString(),limit:4,page:1,detailed:false,categories:categories.join(",")});
+  const a=await drishtiGet(env,"/announcements",{from:new Date(now.getTime()-13*60*60*1000).toISOString(),limit:2,page:1,detailed:false,categories:categories.join(",")});
   requests++;
   if(a.ok&&Array.isArray(a.data?.data)){
    announcementItems=a.data.data.length;
