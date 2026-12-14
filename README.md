@@ -103,7 +103,7 @@ Each run now records:
 - Total raw items, items considered, eligible alerts, sent alerts, deduplication skips, relevance-filter skips, unprocessed items and Telegram delivery failures.
 - End-to-end wall-clock duration and provider request/response counts.
 
-The deployment workflow validates JavaScript syntax, deploys, checks the public health endpoint, benchmarks eight health requests, waits for a scheduled ingestion cycle, and asserts that the cycle wrote valid metrics without Telegram delivery failures.
+The deployment workflow validates JavaScript syntax, deploys, checks the public health endpoint, benchmarks eight health requests, and tests report/archive/company routes. When `ADMIN_KEY` is configured in GitHub Secrets, it also performs a protected manual ingestion smoke test and checks provider/alert metrics. Cron scheduling is observed separately because Cloudflare says trigger changes can take up to 15 minutes to propagate, during which scheduled invocations may be missed.
 
 These are ingestion and health checks, not a guarantee of exhaustive market-news coverage. Source counts and article age should be monitored over several trading sessions before treating alert completeness as proven.
 
