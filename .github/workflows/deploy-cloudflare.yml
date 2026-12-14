@@ -169,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${ADMIN_KEY:-}" ]; then
-            ADMIN_KEY="$(openssl rand -hex 32)"
+            ADMIN_KEY="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | awk '{print $1}')"
             echo "::add-mask::$ADMIN_KEY"
             printf '%s' "$ADMIN_KEY" | wrangler secret put ADMIN_KEY
           fi
