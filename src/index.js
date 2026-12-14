@@ -54,7 +54,7 @@ async function getEquityMaster(env){
   try{
    const r=await fetch(src.url,{headers:{"user-agent":"NewsConsolidated/2.0","accept":"text/csv,*/*"}});if(!r.ok)throw Error("HTTP "+r.status);
    const rows=parseCSV(await r.text());if(rows.length<2)continue;
-   const h=rows[0].map(x=>x.trim().toLowerCase());
+   const h=rows[0].map(x=>x.replace(/^\uFEFF/,"").trim().toLowerCase());
    const si=h.findIndex(x=>["symbol","security id","scrip id"].includes(x));
    const ni=h.findIndex(x=>["name of company","issuer name","security name"].includes(x));
    const ii=h.findIndex(x=>["isin number","isin","isin no","isin code"].includes(x));
@@ -107,7 +107,7 @@ function esc(s=""){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/
 function format(item,c){
  const imp=c.impact==="HIGH"?"🔴 HIGH":c.impact==="MEDIUM"?"🟠 MEDIUM":"⚪ LOW";
  const sent=c.sentiment==="POSITIVE"?"🟢 POSITIVE":c.sentiment==="NEGATIVE"?"🔴 NEGATIVE":"🟡 MIXED / UNCLEAR";
- const stocks=c.stocks.length?c.stocks.map(x=>"$"+x.symbol).join(" · "):"🇮🇳 INDIAN EQUITY MARKET";
+ const stocks=c.stocks.length?c.stocks.map(x=>"#"+x.symbol).join(" · "):"🇮🇳 INDIAN EQUITY MARKET";
  const title=item.title.length>145?item.title.slice(0,142)+"...":item.title;
  const time=item.published?new Date(item.published).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short",hour12:true})+" IST":"Time not supplied";
  const figure=numberFact(item.title+" "+item.summary);
