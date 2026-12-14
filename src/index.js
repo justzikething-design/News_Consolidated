@@ -5,6 +5,9 @@ const FEEDS = [
   {name:"Google News — Company Developments",url:"https://news.google.com/rss/search?q=India+listed+company+results+OR+order+OR+acquisition+OR+merger+OR+IPO+OR+dividend+when:1h&hl=en-IN&gl=IN&ceid=IN:en"},
   {name:"Google News — Economy & Policy",url:"https://news.google.com/rss/search?q=India+RBI+OR+SEBI+OR+government+policy+OR+inflation+OR+interest+rate+when:1h&hl=en-IN&gl=IN&ceid=IN:en"},
   {name:"Business Standard Markets",url:"https://www.business-standard.com/rss/markets-106.rss"},
+  {name:"Business Standard Companies",url:"https://www.business-standard.com/rss/companies-101.rss"},
+  {name:"CNBC-TV18 Markets",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"},
+  {name:"CNBC-TV18 Business",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/business.xml"},
   {name:"Moneycontrol Markets",url:"https://www.moneycontrol.com/rss/marketreports.xml"}
 ];
 const STARTER = {
@@ -24,7 +27,7 @@ const POS=["profit rises","profit jumps","beats estimates","order win","wins ord
 const NEG=["profit falls","loss widens","misses estimates","downgrade","probe","investigation","penalty","fine","fraud","default","resigns","resignation","plant shutdown","rating cut","ban","recall"];
 const HIGH=["rbi","sebi","supreme court","union budget","interest rate","repo rate","inflation","sanction","war","tariff","regulation","results","earnings","fraud","default","merger","acquisition","insolvency","block deal","stake sale","order win","ipo"];
 const MARKET=/nifty|sensex|stock market|equity market|rbi|sebi|repo rate|inflation|crude oil|rupee|union budget|government policy|geopolit|tariff|monsoon|interest rate|market regulator|listed company|stock exchange/i;
-const MASTER_KEY="system:equity-master:v5", MASTER_TTL=86400, MAX_ALERTS=18, DAILY_ALERT_CAP=150;
+const MASTER_KEY="system:equity-master:v5", MASTER_TTL=86400, NIFTY500_KEY="system:nifty500-constituents:v1", MAX_ALERTS=18, DAILY_ALERT_CAP=150;
 
 function decode(s=""){return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([\da-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16)));}
 function clean(s=""){return decode(s).replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();}
@@ -89,6 +92,33 @@ async function getEquityMaster(env){
  if(unique.length>100)await env.NEWS_SENT.put(MASTER_KEY,JSON.stringify({items:unique,sourceDiagnostics:diagnostics}),{expirationTtl:MASTER_TTL});
  return unique;
 }
+async function getNifty500Constituents(env,stateStorage=null){
+ const cached=stateStorage?await stateStorage.get("nifty500Constituents"):await env.NEWS_SENT.get(NIFTY500_KEY,"json");
+ const cachedAge=cached?.fetchedAt?Date.now()-Date.parse(cached.fetchedAt):Infinity;
+ if(Array.isArray(cached?.symbols)&&cached.symbols.length>=450&&cachedAge<7*24*60*60*1000){
+  return {symbols:new Set(cached.symbols),source:"NSE official CSV (7-day cache)",fetchedAt:cached.fetchedAt,refreshed:false};
+ }
+ try{
+  const url="https://archives.nseindia.com/content/indices/ind_nifty500list.csv";
+  const r=await fetch(url,{headers:{"user-agent":"Mozilla/5.0 (compatible; Nifty500NewsMonitor/1.0)","accept":"text/csv,application/csv,*/*"}});
+  if(!r.ok)throw Error("NSE Nifty 500 CSV HTTP "+r.status);
+  const rows=parseCSV(await r.text());
+  if(rows.length<450)throw Error("NSE Nifty 500 CSV returned too few rows");
+  const headers=rows[0].map(x=>x.replace(/^\uFEFF/,"").trim().toLowerCase());
+  const symbolIndex=headers.findIndex(x=>x==="symbol"||x==="symbol code");
+  if(symbolIndex<0)throw Error("NSE Nifty 500 CSV symbol column not found");
+  const symbols=[...new Set(rows.slice(1).map(row=>String(row[symbolIndex]||"").trim().toUpperCase()).filter(x=>/^[A-Z0-9&.-]{1,30}$/.test(x)))];
+  if(symbols.length<450)throw Error("NSE Nifty 500 CSV parsed only "+symbols.length+" symbols");
+  const record={symbols,fetchedAt:new Date().toISOString(),count:symbols.length};
+  if(stateStorage)await stateStorage.put("nifty500Constituents",record);else await env.NEWS_SENT.put(NIFTY500_KEY,JSON.stringify(record),{expirationTtl:14*86400});
+  return {symbols:new Set(symbols),source:"NSE official CSV (fresh)",fetchedAt:record.fetchedAt,refreshed:true};
+ }catch(e){
+  console.log("Nifty 500 constituent refresh failed",String(e));
+  if(Array.isArray(cached?.symbols)&&cached.symbols.length>=450)return {symbols:new Set(cached.symbols),source:"NSE official CSV (stale cache fallback)",fetchedAt:cached.fetchedAt,refreshed:false,error:String(e).slice(0,160)};
+  return {symbols:new Set(),source:"unavailable",fetchedAt:null,refreshed:false,error:String(e).slice(0,160)};
+ }
+}
+
 function phrase(text,term){
  const p=term.toLowerCase().trim();if(p.length<4)return false;
  const escaped=p.replace(/[.*+?^$|(){}\[\]\\]/g,"\\$&");
@@ -223,6 +253,53 @@ async function ensureReadableArticle(item){
  const replacement=await findRelatedArticle(item);
  return replacement?{...item,url:replacement,source:(item.source||"News")+" · related article"}:null;
 }
+async function attachFirstSeen(items,stateStorage){
+ const now=Date.now(),groups=new Map();
+ for(const item of items){
+  const source=String(item.source||"Unknown").split(" · ")[0].trim()||"Unknown";
+  if(!groups.has(source))groups.set(source,[]);
+  groups.get(source).push(item);
+ }
+ for(const [source,rows] of groups){
+  const slug=source.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,48)||"unknown";
+  const storageKey="latency:first-seen:"+slug;
+  let records=stateStorage?(await stateStorage.get(storageKey)||{}):{};
+  for(const [key,value] of Object.entries(records)){
+   if(!value?.firstSeenAt||now-Date.parse(value.firstSeenAt)>7*86400*1000)delete records[key];
+  }
+  for(const item of rows){
+   let canonical=item.url||normalizeHeadline(item.title);
+   try{const u=new URL(canonical);u.hash="";u.search="";canonical=u.origin+u.pathname.replace(/\/$/,"");}catch{}
+   const id=await digest(canonical||normalizeHeadline(item.title));
+   if(!records[id])records[id]={firstSeenAt:new Date(now).toISOString(),publishedAt:item.published||null};
+   item.firstSeenAt=records[id].firstSeenAt;
+   const published=parsePublished(item.published);
+   const lag=published?(Date.parse(item.firstSeenAt)-published.getTime())/60000:null;
+   item.publicationToFirstSeenMinutes=lag!==null&&lag>=0?Number(lag.toFixed(2)):null;
+  }
+  const entries=Object.entries(records).sort((a,b)=>Date.parse(b[1].firstSeenAt)-Date.parse(a[1].firstSeenAt)).slice(0,800);
+  records=Object.fromEntries(entries);
+  if(stateStorage)await stateStorage.put(storageKey,records);
+ }
+ return items;
+}
+function summarizeSourceLatency(items){
+ const grouped={};
+ for(const item of items){
+  const value=item.publicationToFirstSeenMinutes;
+  if(value===null||value===undefined||!Number.isFinite(value))continue;
+  const source=String(item.source||"Unknown").split(" · ")[0].trim()||"Unknown";
+  (grouped[source]||(grouped[source]=[])).push(value);
+ }
+ const out={};
+ for(const [source,values] of Object.entries(grouped)){
+  values.sort((a,b)=>a-b);
+  const mid=Math.floor(values.length/2);
+  const median=values.length%2?values[mid]:(values[mid-1]+values[mid])/2;
+  out[source]={samples:values.length,medianPublicationToFirstSeenMinutes:Number(median.toFixed(2)),maxPublicationToFirstSeenMinutes:Number(values[values.length-1].toFixed(2))};
+ }
+ return out;
+}
 function format(item,c){
  const imp=c.impact==="HIGH"?"🔴 HIGH":c.impact==="MEDIUM"?"🟠 MEDIUM":"⚪ LOW";
  const sent=c.sentiment==="POSITIVE"?"🟢 POSITIVE":c.sentiment==="NEGATIVE"?"🔴 NEGATIVE":"🟡 MIXED / UNCLEAR";
@@ -230,8 +307,10 @@ function format(item,c){
  const title=item.title.length>145?item.title.slice(0,142)+"...":item.title;
  const parsedTime=parsePublished(item.published);
  const time=parsedTime?parsedTime.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short",hour12:true})+" IST":"Time not supplied";
+ const detected=parsePublished(item.firstSeenAt);
+ const detectedTime=detected?detected.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short",hour12:true})+" IST":"Not recorded";
  const figure=numberFact(item.title+" "+item.summary);
- return ["⚡ <b>NEWS CONSOLIDATED</b>  |  "+imp,"<b>"+esc(title)+"</b>",topic(item)+"  ·  "+sent,"","<b>📰 WHAT HAPPENED</b>",esc(core(item)),figure?"<b>🔢 KEY FIGURE:</b> "+esc(figure):"","<b>👀 STOCKS / MARKET</b>",esc(stocks),"","🕒 "+esc(time)+"  |  "+esc(item.source),(item.url?'<a href="'+esc(item.url)+'">📖 Read full explanation &amp; original source ↗</a>':'⚠️ Provider did not supply a direct source link')].filter(Boolean).join("\n");
+ return ["🇮🇳 <b>NIFTY 500 STOCK &amp; MARKET NEWS</b>  |  "+imp,"<b>"+esc(title)+"</b>",topic(item)+"  ·  "+sent,"","<b>📰 WHAT HAPPENED</b>",esc(core(item)),figure?"<b>🔢 KEY FIGURE:</b> "+esc(figure):"","<b>👀 STOCKS / MARKET</b>",esc(stocks),"","🕒 Published: "+esc(time)+"  |  Detected: "+esc(detectedTime),"📰 "+esc(item.source),(item.url?'<a href="'+esc(item.url)+'">📖 Read full explanation &amp; original source ↗</a>':'⚠️ Provider did not supply a direct source link')].filter(Boolean).join("\n");
 }
 async function sendTelegram(env,text){
  if(!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_CHAT_ID)return false;
@@ -247,53 +326,65 @@ async function fetchGdelt(){
 }
 
 async function fetchUpstox(env,master,stateStorage=null){
- if(!env.UPSTOX_ACCESS_TOKEN)return {items:[],requests:0,enabled:false};
+ if(!env.UPSTOX_ACCESS_TOKEN)return {items:[],requests:0,enabled:false,totalBatches:0,batchesThisRun:0,successfulRequests:0,failedRequests:0,expectedCoverageCycleSeconds:null,oldestBatchAgeSeconds:null};
  const byIsin=new Map();
  for(const x of master){
   if(!x.isin)continue;
-  const key=(x.exchange==="NSE"?"NSE_EQ|":"BSE_EQ|")+x.isin;
+  const key="NSE_EQ|"+x.isin;
   const prior=byIsin.get(x.isin);
   if(!prior||x.exchange==="NSE")byIsin.set(x.isin,{key,symbol:x.symbol});
  }
  const instruments=[...byIsin.values()];
- if(!instruments.length)return {items:[],requests:0,enabled:true};
- const batchSize=30,totalBatches=Math.ceil(instruments.length/batchSize);
+ if(!instruments.length)return {items:[],requests:0,enabled:true,totalBatches:0,batchesThisRun:0,successfulRequests:0,failedRequests:0,expectedCoverageCycleSeconds:null,oldestBatchAgeSeconds:null};
+ const batchSize=30,totalBatches=Math.ceil(instruments.length/batchSize),maxBatchesPerRun=10;
  const cursorKey="system:upstox-batch-cursor";
  let cursor=Number((stateStorage?await stateStorage.get("upstoxBatchCursor"):await env.NEWS_SENT.get(cursorKey))||0);
  if(!Number.isFinite(cursor)||cursor<0)cursor=0;
  cursor=cursor%totalBatches;
  const batches=[];
- for(let i=0;i<Math.min(10,totalBatches);i++){
-  const start=((cursor+i)%totalBatches)*batchSize;
-  batches.push(instruments.slice(start,start+batchSize));
+ for(let i=0;i<Math.min(maxBatchesPerRun,totalBatches);i++){
+  const batchIndex=(cursor+i)%totalBatches;
+  batches.push({index:batchIndex,instruments:instruments.slice(batchIndex*batchSize,(batchIndex+1)*batchSize)});
  }
- if(stateStorage)await stateStorage.put("upstoxBatchCursor",String((cursor+batches.length)%totalBatches));else await env.NEWS_SENT.put(cursorKey,String((cursor+batches.length)%totalBatches),{expirationTtl:2592000});
+ const nextCursor=(cursor+batches.length)%totalBatches;
+ if(stateStorage)await stateStorage.put("upstoxBatchCursor",String(nextCursor));else await env.NEWS_SENT.put(cursorKey,String(nextCursor),{expirationTtl:2592000});
  const lookup=new Map(instruments.map(x=>[x.key,x.symbol]));
  const results=await mapLimit(batches,3,async batch=>{
-  if(!batch.length)return [];
   const u=new URL("https://api.upstox.com/v2/news");
   u.searchParams.set("category","instrument_keys");
-  u.searchParams.set("instrument_keys",batch.map(x=>x.key).join(","));
+  u.searchParams.set("instrument_keys",batch.instruments.map(x=>x.key).join(","));
   u.searchParams.set("page_number","1");
   u.searchParams.set("page_size","100");
   try{
    const r=await fetch(u.toString(),{headers:{accept:"application/json",authorization:"Bearer "+env.UPSTOX_ACCESS_TOKEN}});
-   if(!r.ok){console.log("Upstox News API HTTP status",r.status);return [];}
+   if(!r.ok){console.log("Upstox News API HTTP status",r.status);return {items:[],ok:false,index:batch.index};}
    const d=await r.json();
-   if(d.status!=="success"){console.log("Upstox News API returned non-success status");return [];}
+   if(d.status!=="success"){console.log("Upstox News API returned non-success status");return {items:[],ok:false,index:batch.index};}
    const out=[];
    for(const [instrumentKey,articles] of Object.entries(d.data||{})){
     const symbol=lookup.get(instrumentKey);
-    for(const a of (Array.isArray(articles)?articles:[])){
-     const url=a.article_link||"";
-     if(!a.heading||!/^https?:\/\//i.test(url))continue;
-     out.push({title:a.heading,url,published:a.published_time?new Date(a.published_time).toISOString():"",summary:a.summary||"",source:"Upstox News API",symbols:symbol?[symbol]:[]});
+    for(const article of (Array.isArray(articles)?articles:[])){
+     const url=article.article_link||"";
+     if(!article.heading||!/^https?:\/\//i.test(url))continue;
+     out.push({title:article.heading,url,published:article.published_time?new Date(article.published_time).toISOString():"",summary:article.summary||"",source:"Upstox News API",symbols:symbol?[symbol]:[]});
     }
    }
-   return out;
-  }catch(e){console.log("Upstox News API request failed",String(e));return [];}
+   return {items:out,ok:true,index:batch.index};
+  }catch(e){console.log("Upstox News API request failed",String(e));return {items:[],ok:false,index:batch.index};}
  });
- return {items:results.flat(),requests:batches.length,enabled:true};
+ const successful=results.filter(x=>x?.ok);
+ let oldestBatchAgeSeconds=null;
+ if(stateStorage){
+  let seen=await stateStorage.get("upstoxBatchSeenAt")||{totalBatches,items:{}};
+  if(seen.totalBatches!==totalBatches)seen={totalBatches,items:{}};
+  const seenAt=new Date().toISOString();
+  for(const x of successful)seen.items[String(x.index)]=seenAt;
+  await stateStorage.put("upstoxBatchSeenAt",seen);
+  const ages=Array.from({length:totalBatches},(_,i)=>{const t=Date.parse(seen.items[String(i)]||"");return Number.isFinite(t)?Math.max(0,(Date.now()-t)/1000):null;});
+  const known=ages.filter(x=>x!==null);
+  if(known.length===totalBatches)oldestBatchAgeSeconds=Math.round(Math.max(...known));
+ }
+ return {items:results.flatMap(x=>x?.items||[]),requests:batches.length,enabled:true,totalBatches,batchesThisRun:batches.length,successfulRequests:successful.length,failedRequests:batches.length-successful.length,expectedCoverageCycleSeconds:Math.ceil(totalBatches/maxBatchesPerRun)*60,oldestBatchAgeSeconds,batchCoveragePercent:Number((successful.length/Math.max(1,totalBatches)*100).toFixed(1))};
 }
 
 
@@ -465,10 +556,12 @@ async function run(env,stateStorage=null){
  const runStartedAt=Date.now();
  if(!env.NEWS_SENT)throw Error("Missing NEWS_SENT KV binding.");
  // Four RSS fetches plus GDELT and sequential exchange-master fetches cap outbound concurrency at six.
- const [feedResults,gdelt,master]=await Promise.all([mapLimit(FEEDS,4,fetchFeed),fetchGdelt(),getEquityMaster(env)]);
+ const [feedResults,gdelt,master,nifty500]=await Promise.all([mapLimit(FEEDS,4,fetchFeed),fetchGdelt(),getEquityMaster(env),getNifty500Constituents(env,stateStorage)]);
  const feeds=feedResults.map(x=>x||[]);
- const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
+ const nifty500Master=master.filter(x=>x.exchange==="NSE"&&nifty500.symbols.has(x.symbol));
+ const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,nifty500Master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
  const collected=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items];
+ await attachFirstSeen(collected,stateStorage);
  // Never send raw feed/XML or attachment-only PDF links as the primary "read more" destination.
  // Resolve only suspicious links through a title-matched Google News publisher-article search.
  const linkCandidates=collected.filter(x=>!isExplainerUrl(x.url)).slice(0,8);
@@ -478,7 +571,7 @@ async function run(env,stateStorage=null){
  const nowMs=Date.now();
  const all=linked.filter(item=>isCurrentNews(item,nowMs)).sort((a,b)=>parsePublished(b.published)-parsePublished(a.published));
  const staleItemsFiltered=collected.length-all.length,unreadableLinksFiltered=collected.length-linked.length;
- const stockMatcher=buildStockMatcher(master);
+ const stockMatcher=buildStockMatcher(nifty500Master);
  const dailyAlertDate=indiaDate(),dailyCounter=stateStorage?await stateStorage.get("dailyAlertCounter"):null;let dailyAlertsUsed=dailyCounter?.date===dailyAlertDate?Number(dailyCounter.count)||0:0,dailyAlertCapReached=false;
  const seen=new Set(),seenHeadlines=[];const companyCounts={};const sentArticles=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
  for(const item of all){
@@ -497,14 +590,15 @@ async function run(env,stateStorage=null){
   if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey)){skipped++;dedupSkipped++;continue;}
   eligible++;
   for(const stock of stocks)companyCounts[stock.symbol]=(companyCounts[stock.symbol]||0)+1;
-  try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});seenHeadlines.push(titleNorm);sent++;dailyAlertsUsed++;if(stateStorage)await stateStorage.put("dailyAlertCounter",{date:dailyAlertDate,count:dailyAlertsUsed});sentArticles.push({title:item.title,url:item.url,published:item.published||"",source:item.source||"Unknown",symbols:stocks.map(x=>x.symbol),sentiment:c.sentiment,impact:c.impact,summary:core(item),sentAt:new Date().toISOString()});}
+  try{await sendTelegram(env,format(item,c));const sentAt=new Date().toISOString();await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});seenHeadlines.push(titleNorm);sent++;dailyAlertsUsed++;if(stateStorage)await stateStorage.put("dailyAlertCounter",{date:dailyAlertDate,count:dailyAlertsUsed});sentArticles.push({title:item.title,url:item.url,published:item.published||"",firstSeenAt:item.firstSeenAt||"",publicationToFirstSeenMinutes:item.publicationToFirstSeenMinutes??null,firstSeenToSentSeconds:item.firstSeenAt?Number(((Date.parse(sentAt)-Date.parse(item.firstSeenAt))/1000).toFixed(1)):null,publishedToSentMinutes:parsePublished(item.published)?Number(((Date.parse(sentAt)-parsePublished(item.published).getTime())/60000).toFixed(2)):null,source:item.source||"Unknown",symbols:stocks.map(x=>x.symbol),sentiment:c.sentiment,impact:c.impact,summary:core(item),sentAt});}
   catch(e){failed++;console.log("Alert delivery failed",String(e));}
  }
  const sourceCounts={};for(const item of all){const source=item.source||"Unknown";sourceCounts[source]=(sourceCounts[source]||0)+1;}
  const ages=all.map(x=>{const t=Date.parse(x.published||"");return Number.isFinite(t)?(Date.now()-t)/60000:null;}).filter(x=>x!==null&&x>=0).sort((a,b)=>a-b);
  const medianAge=ages.length?(ages.length%2?ages[(ages.length-1)/2]:(ages[ages.length/2-1]+ages[ages.length/2])/2):null;
  const equityMasterByExchange={};for(const x of master)equityMasterByExchange[x.exchange]=(equityMasterByExchange[x.exchange]||0)+1;const equityMasterDiagnostics=master.sourceDiagnostics||[];
- const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,equityMasterByExchange,equityMasterDiagnostics,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsQuery:marketnews.query||null,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,receivedItems:collected.length,staleItemsFiltered,unreadableLinksFiltered,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,dailyAlertsUsed,dailyAlertCap:DAILY_ALERT_CAP,dailyAlertCapReached,companyCounts,sentArticles};
+ const latencyBySource=summarizeSourceLatency(collected);
+ const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,nifty500Count:nifty500.symbols.size,nifty500MatchedMasterEntries:nifty500Master.length,nifty500ListSource:nifty500.source,nifty500ListFetchedAt:nifty500.fetchedAt,nifty500ListError:nifty500.error||null,equityMasterByExchange,equityMasterDiagnostics,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsQuery:marketnews.query||null,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxSuccessfulRequests:upstox.successfulRequests,upstoxFailedRequests:upstox.failedRequests,upstoxItems:upstox.items.length,upstoxNifty500Instruments:nifty500Master.filter(x=>x.isin).length,upstoxTotalBatches:upstox.totalBatches,upstoxBatchesThisRun:upstox.batchesThisRun,upstoxExpectedCoverageCycleSeconds:upstox.expectedCoverageCycleSeconds,upstoxOldestBatchAgeSeconds:upstox.oldestBatchAgeSeconds,upstoxBatchCoveragePercent:upstox.batchCoveragePercent,latencyBySource,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,receivedItems:collected.length,staleItemsFiltered,unreadableLinksFiltered,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,dailyAlertsUsed,dailyAlertCap:DAILY_ALERT_CAP,dailyAlertCapReached,companyCounts,sentArticles};
  if(stateStorage)await stateStorage.put("lastRunStats",stats);else await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
