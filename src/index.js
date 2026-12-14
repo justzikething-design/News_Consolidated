@@ -188,8 +188,8 @@ function isExplainerUrl(value=""){
  try{
   const u=new URL(value),path=u.pathname.toLowerCase();
   if(!/^https?:$/.test(u.protocol))return false;
-  if(/\\.(?:xml|rss|atom|pdf|docx?|xlsx?|zip)(?:$|\\?)/i.test(path))return false;
-  if(/\\/(?:rss|feed|feeds|xml)(?:\\.|$|\\/)/i.test(path))return false;
+  if(/\.(?:xml|rss|atom|pdf|docx?|xlsx?|zip)(?:$|\\?)/i.test(path))return false;
+  if(/\/(?:rss|feed|feeds|xml)(?:\.|$|\/)/i.test(path))return false;
   return true;
  }catch{return false;}
 }
