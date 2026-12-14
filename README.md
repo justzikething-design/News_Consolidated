@@ -51,3 +51,5 @@ WhatsApp is not included in this free-first release. Automated public distributi
 MIT. See LICENSE.
 
 <!-- Deployment refresh: redeploy Worker and synchronize configured runtime secrets. -->
+
+<!-- [telegram-test] one-time end-to-end Telegram delivery verification -->
