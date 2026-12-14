@@ -109,8 +109,9 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-delay 2 \
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-health.json
-          jq -e '.ok == true and .upstoxConfigured == true and .marketauxConfigured == true and .drishtiConfigured == true' worker-health.json >/dev/null
-          echo "Worker health verified; Upstox secret is available to the deployed Worker."
+          jq -e '.ok == true' worker-health.json >/dev/null
+          jq '{ok, upstoxConfigured, marketauxConfigured, drishtiConfigured}' worker-health.json
+          echo "Worker health endpoint verified. Provider credentials are checked separately below."
 
       - name: Send one-time Telegram delivery test
         if: contains(github.event.head_commit.message, '[telegram-test]')
