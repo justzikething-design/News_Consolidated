@@ -24,7 +24,7 @@ const POS=["profit rises","profit jumps","beats estimates","order win","wins ord
 const NEG=["profit falls","loss widens","misses estimates","downgrade","probe","investigation","penalty","fine","fraud","default","resigns","resignation","plant shutdown","rating cut","ban","recall"];
 const HIGH=["rbi","sebi","supreme court","union budget","interest rate","repo rate","inflation","sanction","war","tariff","regulation","results","earnings","fraud","default","merger","acquisition","insolvency","block deal","stake sale","order win","ipo"];
 const MARKET=/nifty|sensex|stock market|equity market|rbi|sebi|repo rate|inflation|crude oil|rupee|union budget|government policy|geopolit|tariff|monsoon|interest rate|market regulator|listed company|stock exchange/i;
-const MASTER_KEY="system:equity-master:v2", MASTER_TTL=86400, MAX_ALERTS=18;
+const MASTER_KEY="system:equity-master:v3", MASTER_TTL=86400, MAX_ALERTS=18;
 
 function decode(s=""){return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([\da-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16)));}
 function clean(s=""){return decode(s).replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();}
@@ -57,8 +57,9 @@ async function getEquityMaster(env){
    const h=rows[0].map(x=>x.trim().toLowerCase());
    const si=h.findIndex(x=>["symbol","security id","scrip id"].includes(x));
    const ni=h.findIndex(x=>["name of company","issuer name","security name"].includes(x));
+   const ii=h.findIndex(x=>["isin number","isin","isin no","isin code"].includes(x));
    if(si<0||ni<0)continue;
-   for(const row of rows.slice(1)){const symbol=(row[si]||"").trim().toUpperCase(),name=(row[ni]||"").trim();if(symbol&&name&&symbol.length<31&&name.length<121)out.push({symbol,name,exchange:src.exchange});}
+   for(const row of rows.slice(1)){const symbol=(row[si]||"").trim().toUpperCase(),name=(row[ni]||"").trim(),isin=ii>=0?(row[ii]||"").trim().toUpperCase():"";if(symbol&&name&&symbol.length<31&&name.length<121)out.push({symbol,name,isin:/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)?isin:"",exchange:src.exchange});}
   }catch(e){console.log("Equity master unavailable",src.exchange,String(e));}
  }
  const unique=[...new Map(out.map(x=>[x.exchange+"|"+x.symbol,x])).values()];
@@ -72,6 +73,7 @@ function phrase(text,term){
 }
 function matchStocks(item,master){
  const t=(item.title+" "+item.summary).toLowerCase(),found=new Map();
+ for(const symbol of (item.symbols||[]))if(symbol)found.set(symbol,{symbol});
  for(const [symbol,names] of Object.entries(STARTER))if(names.some(n=>phrase(t,n))||phrase(t,symbol))found.set(symbol,{symbol});
  for(const x of master)if(phrase(t,x.name)||phrase(t,x.symbol))if(!found.has(x.symbol))found.set(x.symbol,x);
  return [...found.values()].slice(0,8);
@@ -123,11 +125,63 @@ async function fetchGdelt(){
  return (d.articles||[]).map(a=>({title:a.title||"",url:a.url||"",published:a.seendate||"",summary:"",source:"GDELT · "+(a.domain||"publisher")})).filter(x=>x.title&&/^https?:\/\//i.test(x.url));
  }catch(e){console.log("GDELT unavailable",String(e));return [];}
 }
+
+async function fetchUpstox(env,master){
+ if(!env.UPSTOX_ACCESS_TOKEN)return {items:[],requests:0,enabled:false};
+ const byIsin=new Map();
+ for(const x of master){
+  if(!x.isin)continue;
+  const key=(x.exchange==="NSE"?"NSE_EQ|":"BSE_EQ|")+x.isin;
+  const prior=byIsin.get(x.isin);
+  if(!prior||x.exchange==="NSE")byIsin.set(x.isin,{key,symbol:x.symbol});
+ }
+ const instruments=[...byIsin.values()];
+ if(!instruments.length)return {items:[],requests:0,enabled:true};
+ const batchSize=30,totalBatches=Math.ceil(instruments.length/batchSize);
+ const cursorKey="system:upstox-batch-cursor";
+ let cursor=Number(await env.NEWS_SENT.get(cursorKey)||0);
+ if(!Number.isFinite(cursor)||cursor<0)cursor=0;
+ cursor=cursor%totalBatches;
+ const batches=[];
+ for(let i=0;i<Math.min(10,totalBatches);i++){
+  const start=((cursor+i)%totalBatches)*batchSize;
+  batches.push(instruments.slice(start,start+batchSize));
+ }
+ await env.NEWS_SENT.put(cursorKey,String((cursor+batches.length)%totalBatches),{expirationTtl:2592000});
+ const lookup=new Map(instruments.map(x=>[x.key,x.symbol]));
+ const results=await Promise.all(batches.map(async batch=>{
+  if(!batch.length)return [];
+  const u=new URL("https://api.upstox.com/v2/news");
+  u.searchParams.set("category","instrument_keys");
+  u.searchParams.set("instrument_keys",batch.map(x=>x.key).join(","));
+  u.searchParams.set("page_number","1");
+  u.searchParams.set("page_size","100");
+  try{
+   const r=await fetch(u.toString(),{headers:{accept:"application/json",authorization:"Bearer "+env.UPSTOX_ACCESS_TOKEN}});
+   if(!r.ok){console.log("Upstox News API HTTP status",r.status);return [];}
+   const d=await r.json();
+   if(d.status!=="success"){console.log("Upstox News API returned non-success status");return [];}
+   const out=[];
+   for(const [instrumentKey,articles] of Object.entries(d.data||{})){
+    const symbol=lookup.get(instrumentKey);
+    for(const a of (Array.isArray(articles)?articles:[])){
+     const url=a.article_link||"";
+     if(!a.heading||!/^https?:\\/\\//i.test(url))continue;
+     out.push({title:a.heading,url,published:a.published_time?new Date(a.published_time).toISOString():"",summary:a.summary||"",source:"Upstox News API",symbols:symbol?[symbol]:[]});
+    }
+   }
+   return out;
+  }catch(e){console.log("Upstox News API request failed",String(e));return [];}
+ }));
+ return {items:results.flat(),requests:batches.length,enabled:true};
+}
+
 async function digest(value){const bytes=new TextEncoder().encode(value),hash=await crypto.subtle.digest("SHA-256",bytes);return "news:"+Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,"0")).join("");}
 async function run(env){
  if(!env.NEWS_SENT)throw Error("Missing NEWS_SENT KV binding.");
  const [feeds,gdelt,master]=await Promise.all([Promise.all(FEEDS.map(fetchFeed)),fetchGdelt(),getEquityMaster(env)]);
- const all=[...feeds.flat(),...gdelt].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
+ const upstox=await fetchUpstox(env,master);
+ const all=[...feeds.flat(),...gdelt,...upstox.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
  const seen=new Set();let sent=0,skipped=0,failed=0,eligible=0;
  for(const item of all){
   if(sent>=MAX_ALERTS)break;const key=await digest(item.url||item.title);if(seen.has(key)){skipped++;continue;}seen.add(key);
@@ -139,7 +193,7 @@ async function run(env){
   try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});sent++;}
   catch(e){failed++;console.log("Alert delivery failed",String(e));}
  }
- const stats={time:new Date().toISOString(),feeds:FEEDS.length,rawItems:all.length,equityMasterEntries:master.length,eligible,sent,skipped,failed};
+ const stats={time:new Date().toISOString(),feeds:FEEDS.length,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,eligible,sent,skipped,failed};
  console.log(JSON.stringify(stats));return stats;
 }
 export default {
