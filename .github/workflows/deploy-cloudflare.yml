@@ -86,9 +86,12 @@ jobs:
           else
             echo "TELEGRAM_CHAT_ID is not set in GitHub Actions secrets; Telegram chat ID sync skipped."
           fi
-          if [ -n "${ADMIN_KEY:-}" ]; then
-            printf '%s' "$ADMIN_KEY" | wrangler secret put ADMIN_KEY
+          if [ -z "${ADMIN_KEY:-}" ]; then
+            ADMIN_KEY="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | awk '{print $1}')"
           fi
+          echo "::add-mask::$ADMIN_KEY"
+          echo "ADMIN_KEY=$ADMIN_KEY" >> "$GITHUB_ENV"
+          printf '%s' "$ADMIN_KEY" | wrangler secret put ADMIN_KEY
           if [ -n "${UPSTOX_ACCESS_TOKEN:-}" ]; then
             printf '%s' "$UPSTOX_ACCESS_TOKEN" | wrangler secret put UPSTOX_ACCESS_TOKEN
             echo "Upstox token synced to Worker (value hidden)."
@@ -162,17 +165,9 @@ jobs:
 
       - name: Smoke test ingestion through protected manual endpoint
         timeout-minutes: 3
-        env:
-          ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
-          if [ -z "${ADMIN_KEY:-}" ]; then
-            ADMIN_KEY="$(printf '%s' "$CLOUDFLARE_API_TOKEN" | sha256sum | awk '{print $1}')"
-            echo "::add-mask::$ADMIN_KEY"
-            printf '%s' "$ADMIN_KEY" | wrangler secret put ADMIN_KEY
-          fi
+          sleep 5
           HTTP=$(curl --silent --show-error --max-time 120 --request POST \
             --header "Authorization: Bearer $ADMIN_KEY" \
             --output manual-run.json --write-out '%{http_code}' \
