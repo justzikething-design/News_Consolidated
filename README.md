@@ -5,7 +5,7 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 ## Product goals
 
 - Compact, glanceable Telegram alerts with a headline, impact label, category, two-sentence source-based core explanation, key figures when explicitly present, dynamically identified stock symbols, timestamp, publisher and a clickable original-source link.
-- Nifty 500 constituent-company coverage, alongside market-wide, regulatory, economic and official NSE/BSE corporate announcements.
+- Nifty 500 constituent-company coverage, alongside broad Indian economic, policy, regulatory, geopolitical and official NSE/BSE corporate announcements.
 - One-minute scheduled polling, with the important caveat that upstream publishers and feeds control when stories become available.
 - Duplicate suppression using Cloudflare KV, including normalized headline matching across providers.
 
@@ -18,6 +18,10 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - CNBC-TV18 Markets and Business RSS.
 - Zerodha Pulse RSS, a multi-publisher Indian business and market-news aggregator.
 - Moneycontrol Markets RSS.
+- RBI official press-release and notification RSS.
+- SEBI official press releases, circulars and orders RSS.
+- Press Information Bureau (PIB) Government of India press-release RSS.
+- Google News macro feeds for GDP, inflation, industrial production, PMI, fiscal/trade deficits, forex reserves, GST, employment, borrowing, crude, rupee, bonds, monsoon, FDI/FII and geopolitical/trade risks.
 - The official NSE Nifty 500 constituent CSV, refreshed every seven days and cached for resilience.
 - GDELT's public news discovery API.
 - Marketaux global financial-news API, restricted to the free tier: one request per hour, an internal cap of 24 requests per UTC day (below the published 25/day allowance), and no more than 3 articles per request. The hourly query rotates across six India-focused topics (equities, results, corporate actions, deals, regulation/policy, and macro) with a three-hour overlap; India-linked entities and English-language stories are required.
@@ -38,7 +42,7 @@ The Worker refreshes the official NSE Nifty 500 constituent list from `https://a
 - Sentiment and impact are transparent keyword heuristics, not a predictive model or investment recommendation. They can be wrong, particularly for context-dependent events, rumours and indirect effects.
 - A stock appearing in an alert means it was identified in the source text; it does not mean the stock price will move in that direction.
 - Each alert links to the publisher's original report or exchange disclosure. This release does not host a separate article-by-article research page.
-- Telegram alerts are headed **NIFTY 500 STOCK & MARKET NEWS**, not the internal project name.
+- Telegram alerts are headed **INDIAN STOCK NEWS MARKET**, not the internal project name. Major Indian economic developments can be sent even when no direct Nifty 500 constituent is identified; they are labelled as economy updates rather than attributed to a stock.
 - Every alert shows the source timestamp and the time our collector first detected that source item.
 - The Worker caps delivery at 18 alerts per scheduled run to reduce bursts and Telegram flooding. Unsent eligible items may be picked up in a later run if still present in source feeds.
 
@@ -133,3 +137,8 @@ This is an **alert archive**, not a complete copy of every article fetched or ev
 The per-minute run cursor and latest run metrics are stored in the Durable Object rather than Workers KV. Telegram delivery is capped at 150 alerts per UTC day to bound deduplication writes within the free KV allowance. The public `/health` endpoint uses a three-minute KV snapshot so health checks do not queue behind a long-running ingestion cycle; `/stream-status` is the live coordinator status endpoint. Provider quota markers remain in KV and are only written when a provider slot is consumed or its credit estimate changes. Persistent duplicate checks are performed only after a story passes relevance filters. This avoids the previous design's unnecessary per-minute KV writes and repeated KV reads across every raw headline.
 
 Cloudflare's published Free allowances are 100,000 KV reads/day and 1,000 KV writes/day; SQLite-backed Durable Objects include 100,000 requests/day and 100,000 rows written/day, with 5 GB account storage. These limits are monitored by keeping per-minute operational state in the coordinator and limiting KV writes to actual provider slots and delivered alerts. Actual use still depends on daily alert volume and provider activity.
+
+
+### Publisher feed permissions
+
+Some well-known publishers make RSS available for personal, non-commercial reading only. The Economic Times, Times of India, India Today and NDTV expressly restrict commercial/public redistribution or syndication without permission; The Hindu Group also restricts public/commercial reuse. These feeds are therefore not added to the public Telegram redistribution pipeline without written permission/licensing. Times Now's official RSS endpoint and redistribution terms could not be verified, so it is not represented as an active source. Business Standard publishes an RSS directory, but its terms restrict automated collection and content reuse without prior written consent; obtain permission before relying on it for a public channel. The current channel pipeline prioritizes exchange, regulator and government primary sources, alongside other feeds whose use must remain within their applicable terms.
