@@ -13,7 +13,18 @@ const FEEDS = [
   {name:"CNBC-TV18 Markets",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"},
   {name:"CNBC-TV18 Business",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/business.xml"},
   {name:"Zerodha Pulse",url:"https://pulse.zerodha.com/feed.php?n=20"},
-  {name:"Moneycontrol Markets",url:"https://www.moneycontrol.com/rss/marketreports.xml"}
+  {name:"Moneycontrol Markets",url:"https://www.moneycontrol.com/rss/marketreports.xml"},
+  {name:"Economic Times — Stocks & Markets",url:"https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms"},
+  {name:"Economic Times — Economy",url:"https://economictimes.indiatimes.com/news/economy/rssfeeds/1373380680.cms"},
+  {name:"Economic Times — Industry",url:"https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms"},
+  {name:"Economic Times — Banking & Finance",url:"https://economictimes.indiatimes.com/industry/banking/finance/rssfeeds/13358259.cms"},
+  {name:"Business Standard — Markets",url:"https://www.business-standard.com/rss/markets-106.rss"},
+  {name:"Business Standard — Companies",url:"https://www.business-standard.com/rss/companies-101.rss"},
+  {name:"India Today — Economy",url:"https://www.indiatoday.in/rss/1206513"},
+  {name:"The Hindu — Business",url:"https://www.thehindu.com/business/feeder/default.rss"},
+  {name:"The Hindu — Economy",url:"https://www.thehindu.com/business/Economy/feeder/default.rss"},
+  {name:"The Hindu — Markets",url:"https://www.thehindu.com/business/markets/feeder/default.rss"},
+  {name:"Google News — Times Now coverage",url:"https://news.google.com/rss/search?q=site%3Atimesnownews.com+India+stock+market+OR+economy+OR+business+when%3A1h&hl=en-IN&gl=IN&ceid=IN:en"}
 ];
 const STARTER = {
   RELIANCE:["Reliance Industries","Reliance Retail","Jio"],HDFCBANK:["HDFC Bank"],ICICIBANK:["ICICI Bank"],
