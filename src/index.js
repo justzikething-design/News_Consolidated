@@ -77,8 +77,8 @@ async function getEquityMaster(env){
   try{
    const r=await fetch("https://assets.upstox.com/market-quote/instruments/exchange/BSE.json.gz",{headers:{"user-agent":"NewsConsolidated/2.0","accept":"application/gzip,application/json,*/*"}});
    if(!r.ok)throw Error("HTTP "+r.status);
-   const encoding=(r.headers.get("content-encoding")||"").toLowerCase();
-   const body=encoding.includes("gzip")?await r.text():await new Response(r.body.pipeThrough(new DecompressionStream("gzip"))).text();
+   const raw=await r.arrayBuffer(),bytes=new Uint8Array(raw);const isGzip=bytes.length>2&&bytes[0]===0x1f&&bytes[1]===0x8b;
+   const body=isGzip?await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text():new TextDecoder().decode(raw);
    const parsed=JSON.parse(body),rows=Array.isArray(parsed)?parsed:(Array.isArray(parsed.data)?parsed.data:[]);
    let added=0;
    for(const x of rows){if(x.segment!=="BSE_EQ"&&x.exchange!=="BSE")continue;const symbol=String(x.trading_symbol||x.symbol||"").trim().toUpperCase(),name=String(x.name||x.short_name||"").trim(),isin=String(x.isin||"").trim().toUpperCase();if(symbol&&name&&symbol.length<31&&name.length<121){out.push({symbol,name,isin:/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)?isin:"",exchange:"BSE"});added++;}}
