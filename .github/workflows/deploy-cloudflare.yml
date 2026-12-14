@@ -117,7 +117,7 @@ jobs:
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-health.json
           jq -e '.ok == true' worker-health.json >/dev/null
-          jq '{ok, upstoxConfigured, marketauxConfigured, marketnewsapiConfigured, drishtiConfigured, lastRun: {time: .lastRun.time, durationMs: .lastRun.durationMs, marketnewsEnabled: .lastRun.marketnewsEnabled, marketnewsRequests: .lastRun.marketnewsRequests, marketnewsItems: .lastRun.marketnewsItems, marketnewsReason: .lastRun.marketnewsReason, marketnewsDelayedMinutes: .lastRun.marketnewsDelayedMinutes, drishtiEnabled: .lastRun.drishtiEnabled, drishtiRequests: .lastRun.drishtiRequests, drishtiItems: .lastRun.drishtiItems, drishtiNewsItems: .lastRun.drishtiNewsItems, drishtiAnnouncementItems: .lastRun.drishtiAnnouncementItems, drishtiCreditsEstimated: .lastRun.drishtiCreditsEstimated, drishtiBalance: .lastRun.drishtiBalance, drishtiReason: .lastRun.drishtiReason, marketauxItems: .lastRun.marketauxItems, upstoxItems: .lastRun.upstoxItems}}' worker-health.json
+          jq '{ok, upstoxConfigured, marketauxConfigured, marketnewsapiConfigured, drishtiConfigured, coordinator: .marketnewsStream.ingestion, lastRun: {time: .lastRun.time, durationMs: .lastRun.durationMs, rawItems: .lastRun.rawItems, feedItems: .lastRun.feedItems, gdeltItems: .lastRun.gdeltItems, sourceCounts: .lastRun.sourceCounts, newestArticleAgeMinutes: .lastRun.newestArticleAgeMinutes, medianArticleAgeMinutes: .lastRun.medianArticleAgeMinutes, eligible: .lastRun.eligible, sent: .lastRun.sent, dedupSkipped: .lastRun.dedupSkipped, filteredSkipped: .lastRun.filteredSkipped, failed: .lastRun.failed, marketnewsItems: .lastRun.marketnewsItems, upstoxItems: .lastRun.upstoxItems, marketauxItems: .lastRun.marketauxItems, drishtiItems: .lastRun.drishtiItems}}' worker-health.json
           echo "Worker health endpoint verified. Provider credentials are checked separately below."
 
       - name: Benchmark public health endpoint (8 requests)
@@ -141,7 +141,9 @@ jobs:
           curl --fail --silent --show-error --retry 3 --retry-delay 2 \
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-runtime.json
-          jq '{ok, time, lastRun: (.lastRun | if . == null then null else {time, durationMs, rawItems, equityMasterEntries, eligible, sent, skipped, failed, marketnewsRequests, marketnewsItems, marketnewsReason, marketnewsDelayedMinutes, upstoxItems, marketauxItems, drishtiItems} end)}' worker-runtime.json
+          jq '{ok, time, coordinator: .marketnewsStream.ingestion, lastRun: (.lastRun | if . == null then null else {time, durationMs, rawItems, feedItems, gdeltItems, sourceCounts, newestArticleAgeMinutes, medianArticleAgeMinutes, oldestArticleAgeMinutes, equityMasterEntries, considered, eligible, sent, skipped, dedupSkipped, filteredSkipped, unprocessed, failed, alertDeliveryRate, marketnewsRequests, marketnewsItems, marketnewsReason, marketnewsDelayedMinutes, upstoxItems, marketauxItems, drishtiItems} end)}' worker-runtime.json
+          jq -e '.ok == true and .lastRun != null and (.lastRun.durationMs | type == "number") and .lastRun.rawItems >= 0 and .lastRun.failed == 0' worker-runtime.json >/dev/null
+          echo "Scheduled ingestion cycle produced valid metrics with no Telegram delivery failures."
 
       - name: Send one-time Telegram delivery test
         if: contains(github.event.head_commit.message, '[telegram-test]')
