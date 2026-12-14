@@ -7,7 +7,7 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - Compact, glanceable Telegram alerts with a headline, impact label, category, two-sentence source-based core explanation, key figures when explicitly present, dynamically identified stock symbols, timestamp, publisher and a clickable original-source link.
 - Broad Indian listed-equity coverage across NSE and BSE, alongside market-wide, regulatory, economic and corporate news.
 - One-minute scheduled polling, with the important caveat that upstream publishers and feeds control when stories become available.
-- Duplicate suppression using Cloudflare KV.
+- Duplicate suppression using Cloudflare KV, including normalized headline matching across providers.
 
 ## Current collection sources
 
@@ -18,6 +18,7 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - Moneycontrol Markets RSS.
 - GDELT's public news discovery API.
 - Marketaux global financial-news API, restricted to the free tier: one request per hour, an internal cap of 24 requests per UTC day (below the published 25/day allowance), and no more than 3 articles per request. Requests are filtered to India-linked entities and English-language stories.
+- Drishti Indian-market news and corporate announcements, using the free Sandbox only. News is polled every 2 hours (1 credit per populated page); selected important announcement categories are polled every 6 hours (up to 4 summary rows, 1 credit per returned row). An internal 28-credit/day budget and 100-credit reserve protect the one-time 1,000 trial-credit balance. Account usage is checked periodically through Drishti's non-billable account endpoint. No paid WebSocket streams are used.
 
 The official NSE RSS directory documents feeds for announcements, annual reports, board meetings, corporate actions, financial results, insider trading, shareholding patterns, circulars and other corporate disclosures: https://www.nseindia.com/static/rss-feed
 
@@ -39,7 +40,7 @@ The Worker attempts to refresh a cached exchange equity master from public NSE a
 ## Deploy
 
 1. Create a Cloudflare account and a KV namespace named `NEWS_SENT`.
-2. Configure GitHub repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; optionally add `ADMIN_KEY`; add `MARKETAUX_API_TOKEN` to enable Marketaux free-tier collection.
+2. Configure GitHub repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; optionally add `ADMIN_KEY`; add `MARKETAUX_API_TOKEN` to enable Marketaux free-tier collection and `DRISHTI_API_KEY` to enable Drishti Sandbox collection.
 3. Add the Telegram bot as an administrator of the destination public channel with permission to post.
 4. Push to `main`; GitHub Actions creates/reuses the KV namespace, deploys the Worker and synchronises runtime secrets.
 5. Check the Worker `/health` endpoint. If `ADMIN_KEY` is configured, a protected POST to `/run` triggers a manual collection run.
