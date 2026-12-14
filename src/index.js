@@ -81,7 +81,7 @@ async function getEquityMaster(env){
    const body=isGzip?await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text():new TextDecoder().decode(raw);
    const parsed=JSON.parse(body),rows=Array.isArray(parsed)?parsed:(Array.isArray(parsed.data)?parsed.data:[]);
    let added=0;
-   for(const x of rows){if(x.segment!=="BSE_EQ"&&x.exchange!=="BSE")continue;const symbol=String(x.trading_symbol||x.symbol||"").trim().toUpperCase(),name=String(x.name||x.short_name||"").trim(),isin=String(x.isin||"").trim().toUpperCase();if(symbol&&name&&symbol.length<31&&name.length<121){out.push({symbol,name,isin:/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)?isin:"",exchange:"BSE"});added++;}}
+   for(const x of rows){if(x.segment!=="BSE_EQ"||x.exchange!=="BSE")continue;const symbol=String(x.trading_symbol||x.symbol||"").trim().toUpperCase(),name=String(x.name||x.short_name||"").trim(),isin=String(x.isin||"").trim().toUpperCase();if(symbol&&name&&symbol.length<31&&name.length<121){out.push({symbol,name,isin:/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)?isin:"",exchange:"BSE"});added++;}}
    diagnostics.push({exchange:"BSE_UPSTOX_JSON",httpStatus:r.status,bytes:body.length,rows:rows.length,parsed:added});
   }catch(e){diagnostics.push({exchange:"BSE_UPSTOX_JSON",error:String(e).slice(0,180)});console.log("Upstox BSE master fallback unavailable",String(e));}
  }
