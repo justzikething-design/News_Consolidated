@@ -76,12 +76,20 @@ function phrase(text,term){
  const escaped=p.replace(/[.*+?^$|(){}\[\]\\]/g,"\\$&");
  return new RegExp("(^|[^a-z0-9])"+escaped+"([^a-z0-9]|$)","i").test(text);
 }
-function matchStocks(item,master){
- const t=(item.title+" "+item.summary).toLowerCase(),found=new Map();
- for(const symbol of (item.symbols||[]))if(symbol)found.set(symbol,{symbol});
- for(const [symbol,names] of Object.entries(STARTER))if(names.some(n=>phrase(t,n))||phrase(t,symbol))found.set(symbol,{symbol});
- for(const x of master)if(phrase(t,x.name)||phrase(t,x.symbol))if(!found.has(x.symbol))found.set(x.symbol,x);
- return [...found.values()].slice(0,8);
+function buildStockMatcher(master){
+ const aliases=new Map();
+ const add=(term,stock)=>{const k=String(term||"").trim().toLowerCase();if(k.length>=3&&!aliases.has(k))aliases.set(k,stock);};
+ for(const x of master){add(x.symbol,x);add(x.name,x);}
+ for(const [symbol,names] of Object.entries(STARTER)){const stock={symbol};add(symbol,stock);for(const name of names)add(name,stock);}
+ const terms=[...aliases.keys()].sort((a,b)=>b.length-a.length);
+ const pattern=terms.map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|");
+ const matcher=pattern?new RegExp("(^|[^a-z0-9])("+pattern+")(?=$|[^a-z0-9])","gi"):null;
+ return item=>{
+  const t=(item.title+" "+item.summary).toLowerCase(),found=new Map();
+  for(const symbol of (item.symbols||[]))if(symbol)found.set(symbol,{symbol});
+  if(matcher){matcher.lastIndex=0;let m;while((m=matcher.exec(t))!==null){const stock=aliases.get(m[2].toLowerCase());if(stock)found.set(stock.symbol,stock);if(found.size>=12)break;}}
+  return [...found.values()].slice(0,8);
+ };
 }
 function classify(item,stocks){
  const t=(item.title+" "+item.summary).toLowerCase(),p=POS.filter(x=>t.includes(x)).length,n=NEG.filter(x=>t.includes(x)).length,h=HIGH.filter(x=>t.includes(x)).length;
@@ -154,7 +162,7 @@ async function fetchUpstox(env,master,stateStorage=null){
  }
  if(stateStorage)await stateStorage.put("upstoxBatchCursor",String((cursor+batches.length)%totalBatches));else await env.NEWS_SENT.put(cursorKey,String((cursor+batches.length)%totalBatches),{expirationTtl:2592000});
  const lookup=new Map(instruments.map(x=>[x.key,x.symbol]));
- const results=await mapLimit(batches,4,async batch=>{
+ const results=await mapLimit(batches,3,async batch=>{
   if(!batch.length)return [];
   const u=new URL("https://api.upstox.com/v2/news");
   u.searchParams.set("category","instrument_keys");
@@ -352,6 +360,7 @@ async function run(env,stateStorage=null){
  const feeds=feedResults.map(x=>x||[]);
  const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
  const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
+ const stockMatcher=buildStockMatcher(master);
  const seen=new Set(),seenHeadlines=[];const companyCounts={};const sentArticles=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
  for(const item of all){
   if(sent>=MAX_ALERTS)break;
@@ -361,7 +370,7 @@ async function run(env,stateStorage=null){
   const titleKey=await digest("headline:"+titleNorm);
   if(seen.has(key)||seen.has(titleKey)||seenHeadlines.some(x=>sameHeadline(x,titleNorm))){skipped++;dedupSkipped++;continue;}
   seen.add(key);seen.add(titleKey);
-  const stocks=matchStocks(item,master),c=classify(item,stocks);
+  const stocks=stockMatcher(item),c=classify(item,stocks);
   if(!c.broad&&!stocks.length){skipped++;filteredSkipped++;continue;}
   if(c.impact==="LOW"&&c.sentiment==="UNCLEAR"&&!stocks.length){skipped++;filteredSkipped++;continue;}
   if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey)){skipped++;dedupSkipped++;continue;}
@@ -383,7 +392,7 @@ async function processLiveArticle(env,a){
  const item={title,url,published:a.published_at||a.ingested_at||"",summary:a.summary||a.snippet||a.body||"",source:"MarketNewsAPI · "+(a.publisher||a.source?.name||"market news"),symbols};
  const key=await digest(url),titleNorm=normalizeHeadline(title),titleKey=await digest("headline:"+titleNorm);
  if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey))return {sent:false,reason:"duplicate"};
- const master=await getEquityMaster(env),stocks=matchStocks(item,master),c=classify(item,stocks);
+ const master=await getEquityMaster(env),stocks=buildStockMatcher(master)(item),c=classify(item,stocks);
  if(!c.broad&&!stocks.length)return {sent:false,reason:"not_india_relevant"};
  try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});
   const old=await env.NEWS_SENT.get("marketnews:live-stats","json")||{};await env.NEWS_SENT.put("marketnews:live-stats",JSON.stringify({lastArticleAt:new Date().toISOString(),sent:(old.sent||0)+1,lastTitle:title.slice(0,180)}),{expirationTtl:604800});
