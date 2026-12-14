@@ -117,8 +117,21 @@ jobs:
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-health.json
           jq -e '.ok == true' worker-health.json >/dev/null
-          jq '{ok, upstoxConfigured, marketauxConfigured, marketnewsapiConfigured, drishtiConfigured, lastRun: {time: .lastRun.time, drishtiEnabled: .lastRun.drishtiEnabled, drishtiRequests: .lastRun.drishtiRequests, drishtiItems: .lastRun.drishtiItems, drishtiNewsItems: .lastRun.drishtiNewsItems, drishtiAnnouncementItems: .lastRun.drishtiAnnouncementItems, drishtiCreditsEstimated: .lastRun.drishtiCreditsEstimated, drishtiBalance: .lastRun.drishtiBalance, drishtiReason: .lastRun.drishtiReason, marketauxItems: .lastRun.marketauxItems, upstoxItems: .lastRun.upstoxItems}}' worker-health.json
+          jq '{ok, upstoxConfigured, marketauxConfigured, marketnewsapiConfigured, drishtiConfigured, lastRun: {time: .lastRun.time, durationMs: .lastRun.durationMs, marketnewsEnabled: .lastRun.marketnewsEnabled, marketnewsRequests: .lastRun.marketnewsRequests, marketnewsItems: .lastRun.marketnewsItems, marketnewsReason: .lastRun.marketnewsReason, marketnewsDelayedMinutes: .lastRun.marketnewsDelayedMinutes, drishtiEnabled: .lastRun.drishtiEnabled, drishtiRequests: .lastRun.drishtiRequests, drishtiItems: .lastRun.drishtiItems, drishtiNewsItems: .lastRun.drishtiNewsItems, drishtiAnnouncementItems: .lastRun.drishtiAnnouncementItems, drishtiCreditsEstimated: .lastRun.drishtiCreditsEstimated, drishtiBalance: .lastRun.drishtiBalance, drishtiReason: .lastRun.drishtiReason, marketauxItems: .lastRun.marketauxItems, upstoxItems: .lastRun.upstoxItems}}' worker-health.json
           echo "Worker health endpoint verified. Provider credentials are checked separately below."
+
+      - name: Benchmark public health endpoint (8 requests)
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 8); do
+            curl --silent --show-error --output /dev/null --write-out '%{http_code} %{time_total}\n' \
+              "https://news-consolidated.cheraibarath6.workers.dev/health"
+          done | awk '
+            { if ($1 != 200) failures++; t=$2+0; total+=t; if (t>max) max=t; n++ }
+            END {
+              if (n == 0 || failures > 0) { print "Health benchmark failed: requests=" n ", failures=" failures; exit 1 }
+              printf "Health benchmark: %d/8 successful; average=%.3fs; max=%.3fs\\n", n, total/n, max
+            }'
 
       - name: Send one-time Telegram delivery test
         if: contains(github.event.head_commit.message, '[telegram-test]')
