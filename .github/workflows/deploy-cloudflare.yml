@@ -168,11 +168,16 @@ jobs:
         run: |
           set -euo pipefail
           sleep 5
-          HTTP=$(curl --silent --show-error --max-time 120 --request POST \
-            --header "Authorization: Bearer $ADMIN_KEY" \
-            --output manual-run.json --write-out '%{http_code}' \
-            "https://news-consolidated.cheraibarath6.workers.dev/run")
-          if [ "$HTTP" != "200" ]; then echo "Protected ingestion smoke test failed: HTTP=$HTTP"; exit 1; fi
+          for attempt in 1 2 3; do
+            HTTP=$(curl --silent --show-error --max-time 120 --request POST \
+              --header "Authorization: Bearer $ADMIN_KEY" \
+              --output manual-run.json --write-out '%{http_code}' \
+              "https://news-consolidated.cheraibarath6.workers.dev/run")
+            if [ "$HTTP" != "200" ]; then echo "Protected ingestion smoke test failed: HTTP=$HTTP"; exit 1; fi
+            if jq -e '.busy != true' manual-run.json >/dev/null; then break; fi
+            echo "Coordinator already has a scheduled run in progress; retrying after 15 seconds (attempt $attempt/3)."
+            sleep 15
+          done
           jq '{ok, busy, stats: (.stats | if . == null then null else {durationMs, rawItems, feedItems, sourceCounts, equityMasterByExchange, equityMasterDiagnostics, eligible, sent, dedupSkipped, filteredSkipped, failed, dailyAlertsUsed, dailyAlertCap, dailyAlertCapReached, marketnewsItems, marketnewsReason, marketnewsQuery, drishtiCreditsEstimated} end)}' manual-run.json
           jq -e '.ok == true and .busy != true and .stats != null and .stats.failed == 0' manual-run.json >/dev/null
           echo "Protected manual ingestion smoke test passed."
