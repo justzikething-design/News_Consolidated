@@ -1,55 +1,62 @@
 # News Consolidated
 
-Open-source, minute-scheduled Indian stock-market news aggregator. Designed for public Telegram distribution, with no paid AI service required.
+Open-source Indian equity-market news intelligence service for Telegram, deployed on Cloudflare Workers.
 
-## What it does
+## Product goals
 
-- Runs on a Cloudflare Worker every minute (`* * * * *`).
-- Collects market, corporate, policy and macroeconomic headlines from public RSS feeds.
-- Filters for Indian market relevance and a starter watchlist of major listed companies.
-- Applies transparent keyword-based sentiment and impact labels (not investment advice).
-- Deduplicates article URLs using Cloudflare KV for 30 days.
-- Sends matching headlines to a Telegram channel/group.
+- Compact, glanceable Telegram alerts with a headline, impact label, category, two-sentence source-based core explanation, key figures when explicitly present, dynamically identified stock symbols, timestamp, publisher and a clickable original-source link.
+- Broad Indian listed-equity coverage across NSE and BSE, alongside market-wide, regulatory, economic and corporate news.
+- One-minute scheduled polling, with the important caveat that upstream publishers and feeds control when stories become available.
+- Duplicate suppression using Cloudflare KV.
 
-## Current source coverage
+## Current collection sources
 
-Google News RSS (India market, corporate events, RBI/SEBI policy), Business Standard Markets RSS and Moneycontrol Markets RSS. Feed availability and publisher terms may change. This is an aggregator of headlines and links, not a republisher of full articles.
+- Official NSE corporate-announcement RSS feed.
+- BSE corporate-announcement RSS feed.
+- Google News RSS topic searches for Indian equities, company developments and economy/policy.
+- Business Standard Markets RSS.
+- Moneycontrol Markets RSS.
+- GDELT's public news discovery API.
 
-## Deploy (free-tier design)
+The official NSE RSS directory documents feeds for announcements, annual reports, board meetings, corporate actions, financial results, insider trading, shareholding patterns, circulars and other corporate disclosures: https://www.nseindia.com/static/rss-feed
 
-1. Create a Cloudflare account: https://dash.cloudflare.com/
-2. In **Workers & Pages → KV**, create a namespace named `NEWS_SENT`.
-3. Copy its namespace ID and replace `REPLACE_WITH_KV_NAMESPACE_ID` in `wrangler.toml`.
-4. Install Wrangler locally: `npm install -g wrangler`, then `wrangler login`.
-5. From this repository folder run: `wrangler deploy`.
-6. Create a Telegram bot with @BotFather. Add it as an administrator to your public Telegram channel with permission to post.
-7. In Cloudflare Worker → **Settings → Variables and Secrets**, add:
-   - `TELEGRAM_BOT_TOKEN` (Secret)
-   - `TELEGRAM_CHAT_ID` (channel ID, e.g. `@your_public_channel`)
-   - `ADMIN_KEY` (Secret; long random value)
-8. Visit the Worker URL + `/health`. It should return `ok: true`.
-9. To test immediately, send POST to `/run` with header `Authorization: Bearer YOUR_ADMIN_KEY`.
+SEBI also provides a corporate-filings directory linking to NSE and BSE filing categories: https://www.sebi.gov.in/curation/corporate_filings.html
 
-Cron triggers use UTC and may take several minutes to propagate after deployment. The Worker is configured to run every minute.
+## Equity-symbol matching
 
-## Important limitations
+The Worker attempts to refresh a cached exchange equity master from public NSE and BSE CSV downloads and uses company names/symbols to associate stories with listed securities. A starter alias list supplements this matching. Exchange file formats, availability and naming conventions can change; failed refreshes fall back to the cached master and starter aliases. Coverage is broad by design but is not guaranteed to identify every issuer, subsidiary, SME security, indirect beneficiary or ambiguous company mention.
 
-- A one-minute polling schedule is not a guarantee that every publisher updates within one minute. Publisher RSS update cadence, upstream caching and network delays determine when a story becomes visible.
-- Free Cloudflare Workers has a 10 ms CPU budget per invocation and a 100,000 request/day allowance; monitor usage and feed behavior as public readership grows.
-- The initial ticker dictionary is a starter watchlist, not a complete, verified Nifty 500 symbol master. Expand it with a maintained exchange-listed company master and aliases before claiming complete Nifty 500 coverage.
-- Sentiment and impact labels are heuristic. They can misclassify context, sarcasm, rumours or forward-looking language. Always read the linked original source.
-- No guarantee is made that all market-moving news is captured.
-- Respect each publisher's terms, robots/access rules and attribution requirements. We link to sources and do not reproduce full articles.
-- Do not commit bot tokens, chat IDs that are private, API keys or other secrets.
+## Alert design and accuracy
+
+- Core explanations are derived from feed-provided summaries. When a publisher provides no usable summary, the alert falls back to the headline; it does not invent missing details.
+- Numerical figures are extracted from the headline/summary when recognisable. They are not independently verified against the underlying filing in this release.
+- Sentiment and impact are transparent keyword heuristics, not a predictive model or investment recommendation. They can be wrong, particularly for context-dependent events, rumours and indirect effects.
+- A stock appearing in an alert means it was identified in the source text; it does not mean the stock price will move in that direction.
+- Each alert links to the publisher's original report or exchange disclosure. This release does not host a separate article-by-article research page.
+- The Worker caps delivery at 18 alerts per scheduled run to reduce bursts and Telegram flooding. Unsent eligible items may be picked up in a later run if still present in source feeds.
+
+## Deploy
+
+1. Create a Cloudflare account and a KV namespace named `NEWS_SENT`.
+2. Configure GitHub repository secrets: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`; optionally add `ADMIN_KEY`.
+3. Add the Telegram bot as an administrator of the destination public channel with permission to post.
+4. Push to `main`; GitHub Actions creates/reuses the KV namespace, deploys the Worker and synchronises runtime secrets.
+5. Check the Worker `/health` endpoint. If `ADMIN_KEY` is configured, a protected POST to `/run` triggers a manual collection run.
+
+The repository workflow handles KV namespace provisioning. Do not commit tokens, private chat IDs, API keys or other secrets.
+
+## Operational limitations
+
+- A one-minute cron schedule is a polling target, not a guarantee of real-time delivery. Feed refresh intervals, publisher publication time, caching, network latency and Cloudflare scheduling affect arrival time.
+- Free-tier quotas and execution limits can change. Monitor Cloudflare usage, failed feed logs, KV operations and Telegram rate limits as readership and source volume grow.
+- The current explanation and sentiment pipeline is rules-based. High-confidence numerical extraction, full filing/PDF parsing, source cross-checking, story clustering, corrections tracking, personalised subscriptions and a public detailed-story page remain future development work.
+- Do not treat the alerts as investment advice or as a substitute for the original filing/report.
+- Respect publisher terms, access restrictions and attribution requirements. The service links to sources and does not republish full articles.
 
 ## WhatsApp
 
-WhatsApp is not included in this free-first release. Automated public distribution through the official WhatsApp Business Platform requires a business setup and is subject to Meta's current messaging rules and charges; WhatsApp Channels do not offer a general public posting API equivalent to Telegram Bot API. Telegram is the initial public channel.
+WhatsApp is not included in this Telegram-first release. Official WhatsApp Business Platform distribution has separate setup and messaging rules/charges. Telegram remains the initial public channel.
 
 ## License
 
 MIT. See LICENSE.
-
-<!-- Deployment refresh: redeploy Worker and synchronize configured runtime secrets. -->
-
-<!-- [telegram-test] one-time end-to-end Telegram delivery verification -->
