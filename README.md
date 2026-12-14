@@ -17,7 +17,7 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - Business Standard Markets RSS.
 - Moneycontrol Markets RSS.
 - GDELT's public news discovery API.
-- Marketaux global financial-news API, restricted to the free tier: one request per hour, an internal cap of 24 requests per UTC day (below the published 25/day allowance), and no more than 3 articles per request. Requests are filtered to India-linked entities and English-language stories.
+- Marketaux global financial-news API, restricted to the free tier: one request per hour, an internal cap of 24 requests per UTC day (below the published 25/day allowance), and no more than 3 articles per request. The hourly query rotates across six India-focused topics (equities, results, corporate actions, deals, regulation/policy, and macro) with a three-hour overlap; India-linked entities and English-language stories are required.
 - Drishti Indian-market news and corporate announcements, using the free Sandbox only. News is polled every 2 hours (1 credit per populated page); selected important announcement categories are polled every 6 hours (up to 4 summary rows, 1 credit per returned row). An internal 28-credit/day budget and 100-credit reserve protect the one-time 1,000 trial-credit balance. Account usage is checked periodically through Drishti's non-billable account endpoint. No paid WebSocket streams are used.
 
 The official NSE RSS directory documents feeds for announcements, annual reports, board meetings, corporate actions, financial results, insider trading, shareholding patterns, circulars and other corporate disclosures: https://www.nseindia.com/static/rss-feed
