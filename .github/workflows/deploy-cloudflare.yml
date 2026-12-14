@@ -110,7 +110,7 @@ jobs:
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-health.json
           jq -e '.ok == true' worker-health.json >/dev/null
-          jq '{ok, upstoxConfigured, marketauxConfigured, drishtiConfigured}' worker-health.json
+          jq '{ok, upstoxConfigured, marketauxConfigured, drishtiConfigured, lastRun: {time: .lastRun.time, drishtiEnabled: .lastRun.drishtiEnabled, drishtiRequests: .lastRun.drishtiRequests, drishtiItems: .lastRun.drishtiItems, drishtiNewsItems: .lastRun.drishtiNewsItems, drishtiAnnouncementItems: .lastRun.drishtiAnnouncementItems, drishtiCreditsEstimated: .lastRun.drishtiCreditsEstimated, drishtiBalance: .lastRun.drishtiBalance, drishtiReason: .lastRun.drishtiReason, marketauxItems: .lastRun.marketauxItems, upstoxItems: .lastRun.upstoxItems}}' worker-health.json
           echo "Worker health endpoint verified. Provider credentials are checked separately below."
 
       - name: Send one-time Telegram delivery test
