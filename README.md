@@ -86,7 +86,7 @@ The Worker stays on Cloudflare's Free plan and does not activate any paid trial 
 - Each successful ingestion run records `durationMs`, raw item count, source counts, eligible items, alerts sent, duplicates/filtered items and delivery failures in `/health` under `lastRun`.
 - Deployment runs an eight-request health latency benchmark. It measures the public health endpoint, not the end-to-end age of a news story.
 
-Free-tier constraints: Cloudflare Workers Free has a 10 ms CPU budget per invocation and daily request/subrequest limits. If the ingestion job exceeds those limits, Cloudflare may fail or terminate that run; inspect Worker logs and `lastRun` freshness. See [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [MarketNewsAPI Free plan limits](https://marketnewsapi.com/pricing).
+Free-tier constraints: the scheduled Worker is only a lightweight dispatcher (Workers Free has a 10 ms CPU budget); the ingestion itself runs inside a SQLite-backed Durable Object, whose default CPU allowance is 30 seconds per request. The Durable Object Free allowance includes 100,000 requests/day, 13,000 GB-seconds/day, 100,000 rows written/day and 5 GB total SQLite storage. Workers KV Free allows 100,000 reads/day and 1,000 writes/day. The coordinator keeps per-minute cursor/run state and 30-day reporting in Durable Object storage, while KV is reserved for provider quota markers, sent-story deduplication and a three-minute health snapshot. Actual usage depends on news volume and alert frequency; monitor the Cloudflare usage dashboard. The system also respects the six simultaneous outbound-connection limit and 50 subrequests per Worker invocation. See [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [KV limits](https://developers.cloudflare.com/kv/platform/limits/), [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/) and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
 
 **Latency truth:** the one-minute schedule is our polling interval. The MarketNewsAPI Free source itself is delayed 15 minutes, and other providers have their own ingestion/publishing delays. No-cost mode cannot promise real-time or zero-delay alerts.
 
@@ -95,7 +95,7 @@ Free-tier constraints: Cloudflare Workers Free has a 10 ms CPU budget per invoca
 
 The Durable Object now acts as a single-flight ingestion coordinator. Every minute's scheduled event is routed through the same object; if a prior cycle is still running, a concurrent trigger receives a busy response rather than starting another copy. Protected manual runs use the same coordinator.
 
-Outbound provider requests are bounded: four RSS feeds at a time plus GDELT and the sequential NSE/BSE master refresh, and up to four Upstox batches at a time. This is designed to stay within the Free plan's six simultaneous outgoing connections per invocation and 50 subrequests per invocation.
+Outbound provider requests are bounded: four RSS feeds at a time plus GDELT and the sequential NSE/BSE master refresh, and up to three Upstox batches at a time. This is designed to stay within the Free plan's six simultaneous outgoing connections per invocation and 50 subrequests per invocation.
 
 Each run now records:
 - Counts by source, including RSS publishers, GDELT, Upstox, Marketaux, Drishti and MarketNewsAPI.
