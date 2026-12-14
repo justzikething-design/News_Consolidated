@@ -166,7 +166,7 @@ async function fetchUpstox(env,master){
     const symbol=lookup.get(instrumentKey);
     for(const a of (Array.isArray(articles)?articles:[])){
      const url=a.article_link||"";
-     if(!a.heading||!/^https?:\\/\\//i.test(url))continue;
+     if(!a.heading||!/^https?:\/\//i.test(url))continue;
      out.push({title:a.heading,url,published:a.published_time?new Date(a.published_time).toISOString():"",summary:a.summary||"",source:"Upstox News API",symbols:symbol?[symbol]:[]});
     }
    }
