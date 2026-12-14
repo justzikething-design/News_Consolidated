@@ -133,6 +133,16 @@ jobs:
               printf "Health benchmark: %d/8 successful; average=%.3fs; max=%.3fs\\n", n, total/n, max
             }'
 
+      - name: Observe one scheduled ingestion cycle
+        run: |
+          set -euo pipefail
+          echo "Waiting for the next one-minute scheduled ingestion cycle..."
+          sleep 70
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 \
+            "https://news-consolidated.cheraibarath6.workers.dev/health" \
+            --output worker-runtime.json
+          jq '{ok, time, lastRun: (.lastRun | if . == null then null else {time, durationMs, rawItems, equityMasterEntries, eligible, sent, skipped, failed, marketnewsRequests, marketnewsItems, marketnewsReason, marketnewsDelayedMinutes, upstoxItems, marketauxItems, drishtiItems} end)}' worker-runtime.json
+
       - name: Send one-time Telegram delivery test
         if: contains(github.event.head_commit.message, '[telegram-test]')
         env:
