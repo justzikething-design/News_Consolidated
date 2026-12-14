@@ -131,7 +131,7 @@ async function fetchGdelt(){
  }catch(e){console.log("GDELT unavailable",String(e));return [];}
 }
 
-async function fetchUpstox(env,master){
+async function fetchUpstox(env,master,stateStorage=null){
  if(!env.UPSTOX_ACCESS_TOKEN)return {items:[],requests:0,enabled:false};
  const byIsin=new Map();
  for(const x of master){
@@ -144,7 +144,7 @@ async function fetchUpstox(env,master){
  if(!instruments.length)return {items:[],requests:0,enabled:true};
  const batchSize=30,totalBatches=Math.ceil(instruments.length/batchSize);
  const cursorKey="system:upstox-batch-cursor";
- let cursor=Number(await env.NEWS_SENT.get(cursorKey)||0);
+ let cursor=Number((stateStorage?await stateStorage.get("upstoxBatchCursor"):await env.NEWS_SENT.get(cursorKey))||0);
  if(!Number.isFinite(cursor)||cursor<0)cursor=0;
  cursor=cursor%totalBatches;
  const batches=[];
@@ -152,7 +152,7 @@ async function fetchUpstox(env,master){
   const start=((cursor+i)%totalBatches)*batchSize;
   batches.push(instruments.slice(start,start+batchSize));
  }
- await env.NEWS_SENT.put(cursorKey,String((cursor+batches.length)%totalBatches),{expirationTtl:2592000});
+ if(stateStorage)await stateStorage.put("upstoxBatchCursor",String((cursor+batches.length)%totalBatches));else await env.NEWS_SENT.put(cursorKey,String((cursor+batches.length)%totalBatches),{expirationTtl:2592000});
  const lookup=new Map(instruments.map(x=>[x.key,x.symbol]));
  const results=await mapLimit(batches,4,async batch=>{
   if(!batch.length)return [];
@@ -270,6 +270,7 @@ async function fetchDrishti(env){
  const now=new Date(),day=now.toISOString().slice(0,10),dailyKey="drishti:estimated-credits:"+day;
  let estimated=Number(await env.NEWS_SENT.get(dailyKey)||0);
  if(!Number.isFinite(estimated))estimated=0;
+ const initialEstimated=estimated;
  const balanceRaw=await env.NEWS_SENT.get("drishti:usage-snapshot");
  let balance=balanceRaw===null?NaN:Number(balanceRaw);
  let usageRequests=0,requests=0,newsItems=0,announcementItems=0,errors=[];
@@ -318,7 +319,7 @@ async function fetchDrishti(env){
    estimated+=announcementItems;
   }else errors.push("announcements_http_"+a.status);
  }
- await env.NEWS_SENT.put(dailyKey,String(estimated),{expirationTtl:172800});
+ if(estimated!==initialEstimated)await env.NEWS_SENT.put(dailyKey,String(estimated),{expirationTtl:172800});
  return {items:out,requests:requests+usageRequests,enabled:true,reason:errors.length?errors.join(","):"ok",creditsEstimated:estimated,balance:Number.isFinite(balance)?balance:null,newsItems,announcementItems,errors};
 }
 
@@ -339,13 +340,13 @@ function sameHeadline(a,b){
 }
 
 async function digest(value){const bytes=new TextEncoder().encode(value),hash=await crypto.subtle.digest("SHA-256",bytes);return "news:"+Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,"0")).join("");}
-async function run(env){
+async function run(env,stateStorage=null){
  const runStartedAt=Date.now();
  if(!env.NEWS_SENT)throw Error("Missing NEWS_SENT KV binding.");
  // Four RSS fetches plus GDELT and sequential exchange-master fetches cap outbound concurrency at six.
  const [feedResults,gdelt,master]=await Promise.all([mapLimit(FEEDS,4,fetchFeed),fetchGdelt(),getEquityMaster(env)]);
  const feeds=feedResults.map(x=>x||[]);
- const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
+ const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
  const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
  const seen=new Set(),seenHeadlines=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
  for(const item of all){
@@ -356,10 +357,10 @@ async function run(env){
   const titleKey=await digest("headline:"+titleNorm);
   if(seen.has(key)||seen.has(titleKey)||seenHeadlines.some(x=>sameHeadline(x,titleNorm))){skipped++;dedupSkipped++;continue;}
   seen.add(key);seen.add(titleKey);
-  if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey)){skipped++;dedupSkipped++;continue;}
   const stocks=matchStocks(item,master),c=classify(item,stocks);
   if(!c.broad&&!stocks.length){skipped++;filteredSkipped++;continue;}
   if(c.impact==="LOW"&&c.sentiment==="UNCLEAR"&&!stocks.length){skipped++;filteredSkipped++;continue;}
+  if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey)){skipped++;dedupSkipped++;continue;}
   eligible++;
   try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});seenHeadlines.push(titleNorm);sent++;}
   catch(e){failed++;console.log("Alert delivery failed",String(e));}
@@ -368,7 +369,7 @@ async function run(env){
  const ages=all.map(x=>{const t=Date.parse(x.published||"");return Number.isFinite(t)?(Date.now()-t)/60000:null;}).filter(x=>x!==null&&x>=0).sort((a,b)=>a-b);
  const medianAge=ages.length?(ages.length%2?ages[(ages.length-1)/2]:(ages[ages.length/2-1]+ages[ages.length/2])/2):null;
  const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null};
- await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
+ if(stateStorage)await stateStorage.put("lastRunStats",stats);else await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
 async function processLiveArticle(env,a){
@@ -389,11 +390,11 @@ export class MarketNewsStream {
  constructor(state,env){this.state=state;this.env=env;this.socket=null;this.connecting=false;this.running=false;}
  async fetch(request){
   const url=new URL(request.url);
-  if(url.pathname==="/status"){const status=await this.state.storage.get("status")||{state:"starting"};const plan=await this.state.storage.get("plan")||null;const subs=await this.state.storage.get("subscriptionCount")||0;const stats=await this.env.NEWS_SENT.get("marketnews:live-stats","json");const ingestion=await this.state.storage.get("ingestion")||{state:"idle"};return Response.json({status,plan,subscriptionCount:subs,liveStats:stats,ingestion});}
+  if(url.pathname==="/status"){const status=await this.state.storage.get("status")||{state:"starting"};const plan=await this.state.storage.get("plan")||null;const subs=await this.state.storage.get("subscriptionCount")||0;const stats=await this.env.NEWS_SENT.get("marketnews:live-stats","json");const ingestion=await this.state.storage.get("ingestion")||{state:"idle"};const lastRunStats=await this.state.storage.get("lastRunStats")||null;return Response.json({status,plan,subscriptionCount:subs,liveStats:stats,ingestion,lastRunStats});}
   if(url.pathname==="/ingest"){
    if(this.running)return Response.json({ok:true,busy:true,ingestion:await this.state.storage.get("ingestion")||null});
    this.running=true;const startedAt=new Date().toISOString();await this.state.storage.put("ingestion",{state:"running",startedAt});
-   try{const stats=await run(this.env);await this.state.storage.put("ingestion",{state:"idle",startedAt,finishedAt:new Date().toISOString(),durationMs:stats.durationMs,sent:stats.sent,rawItems:stats.rawItems});await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+300000);return Response.json({ok:true,busy:false,stats});}
+   try{const stats=await run(this.env,this.state.storage);await this.state.storage.put("ingestion",{state:"idle",startedAt,finishedAt:new Date().toISOString(),durationMs:stats.durationMs,sent:stats.sent,rawItems:stats.rawItems});await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+300000);return Response.json({ok:true,busy:false,stats});}
    catch(e){await this.state.storage.put("ingestion",{state:"failed",startedAt,finishedAt:new Date().toISOString(),error:String(e).slice(0,240)});return Response.json({ok:false,error:String(e)},{status:500});}
    finally{this.running=false;}
   }
@@ -446,7 +447,7 @@ export default {
  async scheduled(controller,env,ctx){if(env.MARKETNEWS_STREAM){const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");ctx.waitUntil(env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/ingest").then(async r=>{if(!r.ok)throw Error("Ingestion coordinator HTTP "+r.status);}).catch(e=>console.error("Scheduled ingestion failed",e)));}else{ctx.waitUntil(run(env).catch(e=>console.error("Scheduled run failed",e)));}},
  async fetch(request,env){
   const u=new URL(request.url);
-  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;let marketnewsStream=null;if(env.MARKETNEWS_STREAM){try{const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");marketnewsStream=await env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/status").then(r=>r.json());}catch(e){marketnewsStream={error:String(e)};}}return Response.json({ok:true,service:"News Consolidated",schedule:"every minute plus push stream when plan permits",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,marketnewsapiConfigured:!!env.MARKETNEWSAPI_KEY,marketnewsStream,drishtiConfigured:!!env.DRISHTI_API_KEY,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
+  if(u.pathname==="/health"){let marketnewsStream=null;if(env.MARKETNEWS_STREAM){try{const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");marketnewsStream=await env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/status").then(r=>r.json());}catch(e){marketnewsStream={error:String(e)};}}const fallbackLastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;const lastRun=marketnewsStream?.lastRunStats||fallbackLastRun;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute through a serialized Durable Object coordinator",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,marketnewsapiConfigured:!!env.MARKETNEWSAPI_KEY,marketnewsStream,drishtiConfigured:!!env.DRISHTI_API_KEY,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
   if(u.pathname==="/run"&&request.method==="POST"){
    if(!env.ADMIN_KEY||request.headers.get("authorization")!=="Bearer "+env.ADMIN_KEY)return new Response("Unauthorized",{status:401});
    try{if(env.MARKETNEWS_STREAM){const id=env.MARKETNEWS_STREAM.idFromName("india-equity-news");return env.MARKETNEWS_STREAM.get(id).fetch("https://marketnews.internal/ingest");}return Response.json(await run(env));}catch(e){return Response.json({ok:false,error:String(e)},{status:500});}
