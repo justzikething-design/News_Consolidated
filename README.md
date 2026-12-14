@@ -89,3 +89,20 @@ The Worker stays on Cloudflare's Free plan and does not activate any paid trial 
 Free-tier constraints: Cloudflare Workers Free has a 10 ms CPU budget per invocation and daily request/subrequest limits. If the ingestion job exceeds those limits, Cloudflare may fail or terminate that run; inspect Worker logs and `lastRun` freshness. See [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [MarketNewsAPI Free plan limits](https://marketnewsapi.com/pricing).
 
 **Latency truth:** the one-minute schedule is our polling interval. The MarketNewsAPI Free source itself is delayed 15 minutes, and other providers have their own ingestion/publishing delays. No-cost mode cannot promise real-time or zero-delay alerts.
+
+
+## Ingestion reliability and observability
+
+The Durable Object now acts as a single-flight ingestion coordinator. Every minute's scheduled event is routed through the same object; if a prior cycle is still running, a concurrent trigger receives a busy response rather than starting another copy. Protected manual runs use the same coordinator.
+
+Outbound provider requests are bounded: four RSS feeds at a time plus GDELT and the sequential NSE/BSE master refresh, and up to four Upstox batches at a time. This is designed to stay within the Free plan's six simultaneous outgoing connections per invocation and 50 subrequests per invocation.
+
+Each run now records:
+- Counts by source, including RSS publishers, GDELT, Upstox, Marketaux, Drishti and MarketNewsAPI.
+- Newest, median and oldest available publication age in minutes.
+- Total raw items, items considered, eligible alerts, sent alerts, deduplication skips, relevance-filter skips, unprocessed items and Telegram delivery failures.
+- End-to-end wall-clock duration and provider request/response counts.
+
+The deployment workflow validates JavaScript syntax, deploys, checks the public health endpoint, benchmarks eight health requests, waits for a scheduled ingestion cycle, and asserts that the cycle wrote valid metrics without Telegram delivery failures.
+
+These are ingestion and health checks, not a guarantee of exhaustive market-news coverage. Source counts and article age should be monitored over several trading sessions before treating alert completeness as proven.
