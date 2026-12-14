@@ -176,12 +176,48 @@ async function fetchUpstox(env,master){
  return {items:results.flat(),requests:batches.length,enabled:true};
 }
 
+
+async function fetchMarketaux(env){
+ const token=env.MARKETAUX_API_TOKEN;
+ if(!token)return {items:[],requests:0,enabled:false,reason:"token_missing"};
+ const now=new Date(),day=now.toISOString().slice(0,10),hour=now.toISOString().slice(0,13);
+ const slotKey="marketaux:slot:"+hour;
+ if(await env.NEWS_SENT.get(slotKey))return {items:[],requests:0,enabled:true,reason:"hourly_slot_already_used"};
+ const dailyKey="marketaux:daily:"+day;
+ const used=Number(await env.NEWS_SENT.get(dailyKey)||0);
+ // Provider free tier: 25 requests/day. Keep one request in reserve.
+ if(!Number.isFinite(used)||used>=24)return {items:[],requests:0,enabled:true,reason:"daily_safety_cap"};
+ await env.NEWS_SENT.put(slotKey,"1",{expirationTtl:172800});
+ await env.NEWS_SENT.put(dailyKey,String(used+1),{expirationTtl:172800});
+ const u=new URL("https://api.marketaux.com/v1/news/all");
+ u.searchParams.set("api_token",token);
+ u.searchParams.set("countries","in");
+ u.searchParams.set("language","en");
+ u.searchParams.set("must_have_entities","true");
+ u.searchParams.set("group_similar","true");
+ u.searchParams.set("limit","3");
+ u.searchParams.set("page","1");
+ u.searchParams.set("published_after",new Date(now.getTime()-48*60*60*1000).toISOString().slice(0,19));
+ try{
+  const r=await fetch(u.toString(),{headers:{accept:"application/json"}});
+  if(!r.ok){console.log("Marketaux API HTTP status",r.status);return {items:[],requests:1,enabled:true,reason:"http_"+r.status};}
+  const d=await r.json();
+  if(d.error||!Array.isArray(d.data)){console.log("Marketaux API returned an unexpected response");return {items:[],requests:1,enabled:true,reason:"invalid_response"};}
+  const items=d.data.map(a=>{
+   const entities=Array.isArray(a.entities)?a.entities:[];
+   const symbols=[...new Set(entities.map(e=>(e.symbol||"").trim().toUpperCase()).filter(Boolean))];
+   return {title:a.title||"",url:a.url||"",published:a.published_at||"",summary:a.snippet||a.description||"",source:"Marketaux · "+(a.source||"financial news"),symbols};
+  }).filter(a=>a.title&&new RegExp("^https?:","i").test(a.url));
+  return {items,requests:1,enabled:true,reason:"ok"};
+ }catch(e){console.log("Marketaux request failed",String(e));return {items:[],requests:1,enabled:true,reason:"network_error"};}
+}
+
 async function digest(value){const bytes=new TextEncoder().encode(value),hash=await crypto.subtle.digest("SHA-256",bytes);return "news:"+Array.from(new Uint8Array(hash)).map(b=>b.toString(16).padStart(2,"0")).join("");}
 async function run(env){
  if(!env.NEWS_SENT)throw Error("Missing NEWS_SENT KV binding.");
  const [feeds,gdelt,master]=await Promise.all([Promise.all(FEEDS.map(fetchFeed)),fetchGdelt(),getEquityMaster(env)]);
- const upstox=await fetchUpstox(env,master);
- const all=[...feeds.flat(),...gdelt,...upstox.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
+ const [upstox,marketaux]=await Promise.all([fetchUpstox(env,master),fetchMarketaux(env)]);
+ const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
  const seen=new Set();let sent=0,skipped=0,failed=0,eligible=0;
  for(const item of all){
   if(sent>=MAX_ALERTS)break;const key=await digest(item.url||item.title);if(seen.has(key)){skipped++;continue;}seen.add(key);
@@ -193,7 +229,7 @@ async function run(env){
   try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});sent++;}
   catch(e){failed++;console.log("Alert delivery failed",String(e));}
  }
- const stats={time:new Date().toISOString(),feeds:FEEDS.length,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,eligible,sent,skipped,failed};
+ const stats={time:new Date().toISOString(),feeds:FEEDS.length,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,eligible,sent,skipped,failed};
  await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
@@ -201,7 +237,7 @@ export default {
  async scheduled(controller,env,ctx){ctx.waitUntil(run(env).catch(e=>console.error("Scheduled run failed",e)));},
  async fetch(request,env){
   const u=new URL(request.url);
-  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
+  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,marketauxConfigured:!!env.MARKETAUX_API_TOKEN,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
   if(u.pathname==="/run"&&request.method==="POST"){
    if(!env.ADMIN_KEY||request.headers.get("authorization")!=="Bearer "+env.ADMIN_KEY)return new Response("Unauthorized",{status:401});
    try{return Response.json(await run(env));}catch(e){return Response.json({ok:false,error:String(e)},{status:500});}
