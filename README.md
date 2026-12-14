@@ -106,3 +106,20 @@ Each run now records:
 The deployment workflow validates JavaScript syntax, deploys, checks the public health endpoint, benchmarks eight health requests, waits for a scheduled ingestion cycle, and asserts that the cycle wrote valid metrics without Telegram delivery failures.
 
 These are ingestion and health checks, not a guarantee of exhaustive market-news coverage. Source counts and article age should be monitored over several trading sessions before treating alert completeness as proven.
+
+
+## Rolling reports and alert archive
+
+The coordinator stores compact daily rollups and the alerts actually delivered to Telegram in SQLite-backed Durable Object storage. The rolling retention window is 30 days.
+
+- `GET /reports?days=7` — daily totals, run durations, source counts and top company symbols.
+- `GET /archive?date=YYYY-MM-DD&limit=50` — alerts sent on an India-local calendar date (Asia/Kolkata).
+- `GET /company?symbol=INFY&days=30` — delivered alert history for a listed-company symbol.
+
+This is an **alert archive**, not a complete copy of every article fetched or every NSE/BSE filing. A story is archived after successful Telegram delivery. Company mention totals are based on eligible, non-duplicate stories.
+
+## Free-tier storage budget
+
+The per-minute run cursor and latest run metrics are stored in the Durable Object rather than Workers KV. Provider quota markers remain in KV and are only written when a provider slot is consumed or its credit estimate changes. Persistent duplicate checks are performed only after a story passes relevance filters. This avoids the previous design's unnecessary per-minute KV writes and repeated KV reads across every raw headline.
+
+Cloudflare's published Free allowances are 100,000 KV reads/day and 1,000 KV writes/day; SQLite-backed Durable Objects include 100,000 requests/day and 100,000 rows written/day, with 5 GB account storage. These limits are monitored by keeping per-minute operational state in the coordinator and limiting KV writes to actual provider slots and delivered alerts. Actual use still depends on daily alert volume and provider activity.
