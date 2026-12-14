@@ -16,6 +16,7 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - Google News RSS topic searches for Indian equities, company developments and economy/policy.
 - Business Standard Markets and Companies RSS.
 - CNBC-TV18 Markets and Business RSS.
+- Zerodha Pulse RSS, a multi-publisher Indian business and market-news aggregator.
 - Moneycontrol Markets RSS.
 - The official NSE Nifty 500 constituent CSV, refreshed every seven days and cached for resilience.
 - GDELT's public news discovery API.
@@ -58,6 +59,7 @@ The repository workflow handles KV namespace provisioning. Do not commit tokens,
 - The current explanation and sentiment pipeline is rules-based. High-confidence numerical extraction, full filing/PDF parsing, source cross-checking, story clustering, corrections tracking, personalised subscriptions and a public detailed-story page remain future development work.
 - Do not treat the alerts as investment advice or as a substitute for the original filing/report.
 - Respect publisher terms, access restrictions and attribution requirements. The service links to sources and does not republish full articles.
+- Economic Times and Livemint RSS feeds are not included in public-channel distribution because their published RSS terms restrict use to personal, non-commercial reading unless separate permission/licensing is obtained.
 - Economic Times and Livemint RSS feeds are not included in public-channel distribution because their published RSS terms restrict use to personal, non-commercial reading unless separate permission/licensing is obtained.
 
 ## WhatsApp
