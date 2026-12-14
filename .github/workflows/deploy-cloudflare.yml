@@ -138,16 +138,20 @@ jobs:
             }'
 
       - name: Observe one scheduled ingestion cycle
+        timeout-minutes: 4
         run: |
           set -euo pipefail
           echo "Waiting for the next one-minute scheduled ingestion cycle..."
-          sleep 70
-          curl --fail --silent --show-error --retry 3 --retry-delay 2 \
+          sleep 75
+          curl --fail --silent --show-error --max-time 25 --retry 2 --retry-delay 2 \
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-runtime.json
           jq '{ok, time, coordinator: .marketnewsStream.ingestion, lastRun: (.lastRun | if . == null then null else {time, durationMs, rawItems, feedItems, gdeltItems, sourceCounts, newestArticleAgeMinutes, medianArticleAgeMinutes, oldestArticleAgeMinutes, equityMasterEntries, considered, eligible, sent, skipped, dedupSkipped, filteredSkipped, unprocessed, failed, alertDeliveryRate, marketnewsRequests, marketnewsItems, marketnewsReason, marketnewsDelayedMinutes, upstoxItems, marketauxItems, drishtiItems} end)}' worker-runtime.json
           jq -e '.ok == true and .lastRun != null and (.lastRun.durationMs | type == "number") and .lastRun.rawItems >= 0 and .lastRun.failed == 0' worker-runtime.json >/dev/null
-          echo "Scheduled ingestion cycle produced valid metrics with no Telegram delivery failures."
+          LAST_RUN=$(date -u -d "$(jq -r '.lastRun.time' worker-runtime.json)" +%s)
+          AGE=$(( $(date -u +%s) - LAST_RUN ))
+          if [ "$AGE" -gt 180 ]; then echo "Scheduled ingestion is stale: last run is $AGE seconds old."; exit 1; fi
+          echo "Scheduled ingestion cycle is fresh and produced valid metrics with no Telegram delivery failures."
 
       - name: Verify reports, alert archive and company lookup
         run: |
