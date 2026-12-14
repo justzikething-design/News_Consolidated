@@ -194,13 +194,14 @@ async function run(env){
   catch(e){failed++;console.log("Alert delivery failed",String(e));}
  }
  const stats={time:new Date().toISOString(),feeds:FEEDS.length,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,eligible,sent,skipped,failed};
+ await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
 export default {
  async scheduled(controller,env,ctx){ctx.waitUntil(run(env).catch(e=>console.error("Scheduled run failed",e)));},
  async fetch(request,env){
   const u=new URL(request.url);
-  if(u.pathname==="/health")return Response.json({ok:true,service:"News Consolidated",schedule:"every minute",coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});
+  if(u.pathname==="/health"){const lastRun=env.NEWS_SENT?await env.NEWS_SENT.get("system:last-run-stats","json"):null;return Response.json({ok:true,service:"News Consolidated",schedule:"every minute",upstoxConfigured:!!env.UPSTOX_ACCESS_TOKEN,lastRun,coverage:"NSE/BSE corporate announcements plus Indian equity, company, macro and regulatory news",time:new Date().toISOString()});}
   if(u.pathname==="/run"&&request.method==="POST"){
    if(!env.ADMIN_KEY||request.headers.get("authorization")!=="Bearer "+env.ADMIN_KEY)return new Response("Unauthorized",{status:401});
    try{return Response.json(await run(env));}catch(e){return Response.json({ok:false,error:String(e)},{status:500});}
