@@ -98,25 +98,56 @@ let stockMatcherCacheKey="",stockMatcherCacheFn=null;
 function buildStockMatcher(master){
  const cacheKey=master.length+"|"+(master[0]?.symbol||"")+"|"+(master[master.length-1]?.symbol||"")+"|"+(master[0]?.name||"")+"|"+(master[master.length-1]?.name||"");
  if(cacheKey===stockMatcherCacheKey&&stockMatcherCacheFn)return stockMatcherCacheFn;
- const aliases=new Map();
- const add=(term,stock)=>{const k=String(term||"").trim().toLowerCase();if(k.length>=3&&!aliases.has(k))aliases.set(k,stock);};
- for(const x of master){add(x.symbol,x);add(x.name,x);}
- for(const [symbol,names] of Object.entries(STARTER)){const stock={symbol};add(symbol,stock);for(const name of names)add(name,stock);}
+ const aliases=new Map(),known=new Map();
+ const add=(term,stock)=>{
+  const k=String(term||"").trim().toLowerCase().replace(/\s+/g," ");
+  if(k.length<5||/^(nse|bse|sensex|nifty|india|indian|market|finance|limited|ltd)$/i.test(k))return;
+  if(!aliases.has(k))aliases.set(k,stock);
+ };
+ for(const x of master){
+  const symbol=String(x.symbol||"").trim().toUpperCase();
+  if(!symbol||/^(NSE|BSE|SENSEX|NIFTY)$/.test(symbol))continue;
+  const stock={symbol,name:x.name,exchange:x.exchange,isin:x.isin};
+  known.set(symbol,stock);if(symbol.length>=2)aliases.set(symbol.toLowerCase(),stock);add(x.name,stock);
+ }
+ for(const [symbol,names] of Object.entries(STARTER)){
+  const stock=known.get(symbol)||{symbol};
+  if(!known.has(symbol))known.set(symbol,stock);
+  if(symbol.length>=4)aliases.set(symbol.toLowerCase(),stock);
+  for(const name of names)add(name,stock);
+ }
  const terms=[...aliases.keys()].sort((a,b)=>b.length-a.length);
- const pattern=terms.map(x=>x.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).join("|");
+ const escapeRegex=x=>x.replace(/[|\\{}()[\]^$+*?.-]/g,"\\$&");
+ const pattern=terms.map(escapeRegex).join("|");
  const matcher=pattern?new RegExp("(^|[^a-z0-9])("+pattern+")(?=$|[^a-z0-9])","gi"):null;
  const matcherFn=item=>{
   const t=(item.title+" "+item.summary).toLowerCase(),found=new Map();
-  for(const symbol of (item.symbols||[]))if(symbol)found.set(symbol,{symbol});
-  if(matcher){matcher.lastIndex=0;let m;while((m=matcher.exec(t))!==null){const stock=aliases.get(m[2].toLowerCase());if(stock)found.set(stock.symbol,stock);if(found.size>=12)break;}}
+  for(const raw of (item.symbols||[])){const symbol=String(raw||"").trim().toUpperCase();if(known.has(symbol))found.set(symbol,known.get(symbol));}
+  if(matcher){matcher.lastIndex=0;let m;while((m=matcher.exec(t))!==null){const stock=aliases.get(m[2].toLowerCase());if(stock)found.set(stock.symbol,stock);if(found.size>=8)break;}}
   return [...found.values()].slice(0,8);
  };
- stockMatcherCacheKey=cacheKey;stockMatcherCacheFn=matcherFn;
- return matcherFn;
+ stockMatcherCacheKey=cacheKey;stockMatcherCacheFn=matcherFn;return matcherFn;
 }
 function classify(item,stocks){
  const t=(item.title+" "+item.summary).toLowerCase(),p=POS.filter(x=>t.includes(x)).length,n=NEG.filter(x=>t.includes(x)).length,h=HIGH.filter(x=>t.includes(x)).length;
- return {sentiment:p>n?"POSITIVE":n>p?"NEGATIVE":"UNCLEAR",impact:h>=2||/rbi|sebi|budget|supreme court|war|tariff/.test(t)?"HIGH":h===1||p+n>0?"MEDIUM":"LOW",broad:MARKET.test(t),stocks};
+ const event=/appointment|resignation|change in management|change in director|order win|awarded|contract|acquisition|merger|buyback|dividend|bonus|stock split|pledge|stake sale|block deal|bulk deal|results|earnings|default|fraud|penalty|regulatory approval/i.test(t);
+ const impact=h>=2||/rbi|sebi|budget|supreme court|war|tariff/.test(t)?"HIGH":h===1||p+n>0||event?"MEDIUM":"LOW";
+ return {sentiment:p>n?"POSITIVE":n>p?"NEGATIVE":"UNCLEAR",impact,broad:MARKET.test(t),stocks};
+}
+function parsePublished(value){
+ if(!value)return null;
+ const raw=String(value).trim();
+ const isoWithoutZone=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(raw);
+ const ms=Date.parse(isoWithoutZone?raw+"+05:30":raw);
+ return Number.isFinite(ms)?new Date(ms):null;
+}
+function isUsefulNews(item){
+ const title=clean(item.title||"").toLowerCase(),summary=clean(item.summary||"").toLowerCase();
+ const generic=/has informed the exchange (?:about|regarding) (?:change in management|change in directors?\/kmp\/smp\/auditor\/rta|copy of newspaper publication|security cover certificate|confirmation of redemption\/payment of interest and principal)/i;
+ if(generic.test(title)&&summary.length<45)return false;
+ if(/^(?:nse|bse|sensex|nifty)\s+(?:share price|shares?)\b/i.test(title)&&!summary.match(/company|exchange|regulator|listing/i))return false;
+ if(!summary&&/\b(?:has informed the exchange|subject:|security cover certificate)\b/i.test(title)&&!/\b(?:profit|revenue|order|acquisition|dividend|buyback|fraud|default|penalty|appointment|resignation|results)\b/i.test(title))return false;
+ return true;
 }
 function numberFact(text){
  const patterns=[/(?:repo(?:\s+rate)?|policy\s+rate)[^.;]{0,100}?\d+(?:\.\d+)?\s*(?:bps|basis points?)/i,/\d+(?:\.\d+)?\s*(?:bps|basis points?)[^.;]{0,100}/i,/\d+(?:\.\d+)?\s*%\s*(?:to|→)\s*\d+(?:\.\d+)?\s*%/i,/(?:₹|Rs\.?\s?)\s?[\d,]+(?:\.\d+)?\s*(?:crore|cr|lakh|million|billion)?/i,/\d+(?:\.\d+)?\s*%\s*(?:YoY|year.on.year|growth|decline|rise)?/i];
@@ -145,7 +176,8 @@ function format(item,c){
  const sent=c.sentiment==="POSITIVE"?"🟢 POSITIVE":c.sentiment==="NEGATIVE"?"🔴 NEGATIVE":"🟡 MIXED / UNCLEAR";
  const stocks=c.stocks.length?c.stocks.map(x=>"#"+x.symbol).join(" · "):"🇮🇳 INDIAN EQUITY MARKET";
  const title=item.title.length>145?item.title.slice(0,142)+"...":item.title;
- const time=item.published?new Date(item.published).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short",hour12:true})+" IST":"Time not supplied";
+ const parsedTime=parsePublished(item.published);
+ const time=parsedTime?parsedTime.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short",hour12:true})+" IST":"Time not supplied";
  const figure=numberFact(item.title+" "+item.summary);
  return ["⚡ <b>NEWS CONSOLIDATED</b>  |  "+imp,"<b>"+esc(title)+"</b>",topic(item)+"  ·  "+sent,"","<b>📰 WHAT HAPPENED</b>",esc(core(item)),figure?"<b>🔢 KEY FIGURE:</b> "+esc(figure):"","<b>👀 STOCKS / MARKET</b>",esc(stocks),"","🕒 "+esc(time)+"  |  "+esc(item.source),(item.url?'<a href="'+esc(item.url)+'">📖 Read full explanation &amp; original source ↗</a>':'⚠️ Provider did not supply a direct source link')].filter(Boolean).join("\n");
 }
@@ -386,7 +418,7 @@ async function run(env,stateStorage=null){
  const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
  const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
  const stockMatcher=buildStockMatcher(master);
- const dailyAlertDate=new Date().toISOString().slice(0,10),dailyCounter=stateStorage?await stateStorage.get("dailyAlertCounter"):null;let dailyAlertsUsed=dailyCounter?.date===dailyAlertDate?Number(dailyCounter.count)||0:0,dailyAlertCapReached=false;
+ const dailyAlertDate=indiaDate(),dailyCounter=stateStorage?await stateStorage.get("dailyAlertCounter"):null;let dailyAlertsUsed=dailyCounter?.date===dailyAlertDate?Number(dailyCounter.count)||0:0,dailyAlertCapReached=false;
  const seen=new Set(),seenHeadlines=[];const companyCounts={};const sentArticles=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
  for(const item of all){
   if(sent>=MAX_ALERTS)break;
@@ -398,6 +430,7 @@ async function run(env,stateStorage=null){
   if(seen.has(key)||seen.has(titleKey)||seenHeadlines.some(x=>sameHeadline(x,titleNorm))){skipped++;dedupSkipped++;continue;}
   seen.add(key);seen.add(titleKey);
   const stocks=stockMatcher(item),c=classify(item,stocks);
+  if(!isUsefulNews(item)){skipped++;filteredSkipped++;continue;}
   if(!c.broad&&!stocks.length){skipped++;filteredSkipped++;continue;}
   if(c.impact==="LOW"&&c.sentiment==="UNCLEAR"&&!stocks.length){skipped++;filteredSkipped++;continue;}
   if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey)){skipped++;dedupSkipped++;continue;}
@@ -421,6 +454,7 @@ async function processLiveArticle(env,a){
  const key=await digest(url),titleNorm=normalizeHeadline(title),titleKey=await digest("headline:"+titleNorm);
  if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey))return {sent:false,reason:"duplicate"};
  const master=await getEquityMaster(env),stocks=buildStockMatcher(master)(item),c=classify(item,stocks);
+ if(!isUsefulNews(item))return {sent:false,reason:"low_information_item"};
  if(!c.broad&&!stocks.length)return {sent:false,reason:"not_india_relevant"};
  try{await sendTelegram(env,format(item,c));await env.NEWS_SENT.put(key,"1",{expirationTtl:2592000});await env.NEWS_SENT.put(titleKey,"1",{expirationTtl:2592000});
   const old=await env.NEWS_SENT.get("marketnews:live-stats","json")||{};await env.NEWS_SENT.put("marketnews:live-stats",JSON.stringify({lastArticleAt:new Date().toISOString(),sent:(old.sent||0)+1,lastTitle:title.slice(0,180)}),{expirationTtl:604800});
