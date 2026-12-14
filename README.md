@@ -80,7 +80,7 @@ MarketNewsAPI documentation: https://marketnewsapi.com/docs/websocket and https:
 The Worker stays on Cloudflare's Free plan and does not activate any paid trial or subscription.
 
 - Scheduled ingestion runs every minute. This is polling, not a guarantee that every publisher publishes or exposes a story immediately.
-- MarketNewsAPI Free is now used as a REST fallback: one broad India-focused request every 30 minutes, up to 48 requests/day, leaving two of its 50 daily requests in reserve. Its headlines are delayed by 15 minutes; the Worker reports the provider's `meta.delayed_minutes` when supplied.
+- MarketNewsAPI Free is now used as a REST fallback: one request every 30 minutes, rotating through 24 India-market keywords (India, NSE, BSE, Nifty, Sensex, RBI, SEBI, rupee, IPOs, results, corporate actions and deal terms), up to 48 requests/day, leaving two of its 50 daily requests in reserve. Results are filtered against the NSE/BSE master and relevance rules. Its headlines are delayed by 15 minutes; the Worker reports the provider's `meta.delayed_minutes` when supplied.
 - MarketNewsAPI WebSocket remains dormant on Free because the account reports `websocket.allowed=false`. The Durable Object checks plan eligibility every five minutes rather than every minute; it connects only if the account itself later has WebSocket entitlement.
 - Existing Upstox, Marketaux, Drishti, RSS, GDELT, NSE and BSE collection remains the fallback mix. Provider-specific quotas and source publication delays still apply.
 - Each successful ingestion run records `durationMs`, raw item count, source counts, eligible items, alerts sent, duplicates/filtered items and delivery failures in `/health` under `lastRun`.
