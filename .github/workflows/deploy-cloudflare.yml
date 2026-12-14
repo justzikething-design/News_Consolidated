@@ -149,6 +149,25 @@ jobs:
           jq -e '.ok == true and .lastRun != null and (.lastRun.durationMs | type == "number") and .lastRun.rawItems >= 0 and .lastRun.failed == 0' worker-runtime.json >/dev/null
           echo "Scheduled ingestion cycle produced valid metrics with no Telegram delivery failures."
 
+      - name: Verify reports, alert archive and company lookup
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error \
+            "https://news-consolidated.cheraibarath6.workers.dev/reports?days=7" \
+            --output reports-test.json
+          jq -e '.ok == true and .timezone == "Asia/Kolkata"' reports-test.json >/dev/null
+          TODAY=$(TZ=Asia/Kolkata date +%F)
+          curl --fail --silent --show-error \
+            "https://news-consolidated.cheraibarath6.workers.dev/archive?date=$TODAY&limit=20" \
+            --output archive-test.json
+          jq -e '.ok == true and .date == "'$TODAY'"' archive-test.json >/dev/null
+          curl --fail --silent --show-error \
+            "https://news-consolidated.cheraibarath6.workers.dev/company?symbol=INFY&days=30" \
+            --output company-test.json
+          jq -e '.ok == true and .symbol == "INFY"' company-test.json >/dev/null
+          jq '{reportsDays: (.daily|length), archiveCount: .count}' reports-test.json archive-test.json >/dev/null
+          echo "Reports, archive and company lookup endpoints passed."
+
       - name: Send one-time Telegram delivery test
         if: contains(github.event.head_commit.message, '[telegram-test]')
         env:
