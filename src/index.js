@@ -386,7 +386,7 @@ async function run(env,stateStorage=null){
  const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
  const all=[...feeds.flat(),...gdelt,...upstox.items,...marketaux.items,...drishti.items,...marketnews.items].sort((a,b)=>new Date(b.published||0)-new Date(a.published||0));
  const stockMatcher=buildStockMatcher(master);
- const dailyAlertDate=indiaDate(new Date()),dailyCounter=stateStorage?await stateStorage.get("dailyAlertCounter"):null;let dailyAlertsUsed=dailyCounter?.date===dailyAlertDate?Number(dailyCounter.count)||0:0,dailyAlertCapReached=false;
+ const dailyAlertDate=new Date().toISOString().slice(0,10),dailyCounter=stateStorage?await stateStorage.get("dailyAlertCounter"):null;let dailyAlertsUsed=dailyCounter?.date===dailyAlertDate?Number(dailyCounter.count)||0:0,dailyAlertCapReached=false;
  const seen=new Set(),seenHeadlines=[];const companyCounts={};const sentArticles=[];let sent=0,skipped=0,failed=0,eligible=0,dedupSkipped=0,filteredSkipped=0,considered=0;
  for(const item of all){
   if(sent>=MAX_ALERTS)break;
