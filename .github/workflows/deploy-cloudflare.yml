@@ -68,6 +68,7 @@ jobs:
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           MARKETAUX_API_TOKEN: ${{ secrets.MARKETAUX_API_TOKEN }}
+          DRISHTI_API_KEY: ${{ secrets.DRISHTI_API_KEY }}
         run: |
           set -euo pipefail
           if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
@@ -95,6 +96,12 @@ jobs:
           else
             echo "MARKETAUX_API_TOKEN is not set; Marketaux integration will remain disabled."
           fi
+          if [ -n "${DRISHTI_API_KEY:-}" ]; then
+            printf '%s' "$DRISHTI_API_KEY" | wrangler secret put DRISHTI_API_KEY
+            echo "Drishti API key synced to Worker (value hidden)."
+          else
+            echo "DRISHTI_API_KEY is not set; Drishti integration will remain disabled."
+          fi
 
       - name: Verify deployed Worker health
         run: |
@@ -102,7 +109,7 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-delay 2 \
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-health.json
-          jq -e '.ok == true and .upstoxConfigured == true and .marketauxConfigured == true' worker-health.json >/dev/null
+          jq -e '.ok == true and .upstoxConfigured == true and .marketauxConfigured == true and .drishtiConfigured == true' worker-health.json >/dev/null
           echo "Worker health verified; Upstox secret is available to the deployed Worker."
 
       - name: Send one-time Telegram delivery test
@@ -120,6 +127,30 @@ jobs:
             -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
             -H "Content-Type: application/json" \
             --data "$(jq -n --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "✅ News Consolidated: Telegram delivery test successful. Cloudflare Worker deployment and Telegram connection are configured." '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
+
+
+      - name: Verify Drishti API key and Sandbox account (metadata only)
+        if: always()
+        continue-on-error: true
+        env:
+          DRISHTI_API_KEY: ${{ secrets.DRISHTI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DRISHTI_API_KEY:-}" ]; then
+            echo "DRISHTI_API_KEY is not set; Drishti diagnostic skipped."
+            exit 0
+          fi
+          HTTP=$(curl --silent --show-error --get --output drishti-account.json --write-out '%{http_code}' \
+            --header "Accept: application/json" \
+            --header "X-API-Key: $DRISHTI_API_KEY" \
+            "https://developers.manasija.in/v1/account/usage")
+          if [ "$HTTP" = "200" ]; then
+            BALANCE=$(jq -r '.data.balance // "unknown"' drishti-account.json)
+            DEBITED=$(jq -r '.data.debited_today // "unknown"' drishti-account.json)
+            echo "Drishti API diagnostic: HTTP=200 key accepted; remaining_balance=$BALANCE; debited_today=$DEBITED. Key value hidden."
+          else
+            echo "Drishti API diagnostic: HTTP=$HTTP; key or account access needs review. Response body withheld."
+          fi
 
       - name: Verify Upstox News API credentials (metadata only)
         if: always()
