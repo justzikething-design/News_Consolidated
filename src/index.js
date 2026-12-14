@@ -50,25 +50,30 @@ function parseCSV(s){
  if(v||row.length){row.push(v);rows.push(row);}return rows;
 }
 async function getEquityMaster(env){
- const cached=await env.NEWS_SENT.get(MASTER_KEY,"json");if(cached?.items?.length>100)return cached.items;
- const out=[];
+ const cached=await env.NEWS_SENT.get(MASTER_KEY,"json");
+ if(cached?.items?.length>100){cached.items.sourceDiagnostics=cached.sourceDiagnostics||[];return cached.items;}
+ const out=[],diagnostics=[];
  for(const src of [
   {url:"https://archives.nseindia.com/content/equities/EQUITY_L.csv",exchange:"NSE"},
   {url:"https://www.bseindia.com/downloads1/List_of_Scrips.csv",exchange:"BSE"}
  ]){
   try{
-   const r=await fetch(src.url,{headers:{"user-agent":"NewsConsolidated/2.0","accept":"text/csv,*/*"}});if(!r.ok)throw Error("HTTP "+r.status);
-   const rows=parseCSV(await r.text());if(rows.length<2)continue;
-   const h=rows[0].map(x=>x.replace(/^\uFEFF/,"").trim().toLowerCase());
+   const headers={"user-agent":"Mozilla/5.0 (compatible; NewsConsolidated/2.0)","accept":"text/csv,application/csv,application/octet-stream,*/*"};
+   if(src.exchange==="BSE"){headers.referer="https://www.bseindia.com/";headers.origin="https://www.bseindia.com";}
+   const r=await fetch(src.url,{headers});if(!r.ok)throw Error("HTTP "+r.status);
+   const body=await r.text(),rows=parseCSV(body),diag={exchange:src.exchange,httpStatus:r.status,bytes:body.length,rows:rows.length,parsed:0,headers:[]};
+   if(rows.length<2){diag.reason="too_few_rows";diagnostics.push(diag);continue;}
+   const h=rows[0].map(x=>x.replace(/^\uFEFF/,"").trim().toLowerCase());diag.headers=h.slice(0,18);
    const si=h.findIndex(x=>["symbol","security id","scrip id","instrument code","cash symbol"].includes(x));
    const ni=h.findIndex(x=>["name of company","issuer name","security name","scrip name","company name"].includes(x));
    const ii=h.findIndex(x=>["isin number","isin","isin no","isin code"].includes(x));
-   if(si<0||ni<0){console.log("Equity master headers not recognized",src.exchange,h.slice(0,14));continue;}
+   if(si<0||ni<0){diag.reason="unrecognized_headers";diagnostics.push(diag);console.log("Equity master headers not recognized",src.exchange,diag.headers);continue;}
    for(const row of rows.slice(1)){const symbol=(row[si]||"").trim().toUpperCase(),name=(row[ni]||"").trim(),isin=ii>=0?(row[ii]||"").trim().toUpperCase():"";if(symbol&&name&&symbol.length<31&&name.length<121)out.push({symbol,name,isin:/^[A-Z]{2}[A-Z0-9]{10}$/.test(isin)?isin:"",exchange:src.exchange});}
-  }catch(e){console.log("Equity master unavailable",src.exchange,String(e));}
+   diag.parsed=out.filter(x=>x.exchange===src.exchange).length;diagnostics.push(diag);
+  }catch(e){const diag={exchange:src.exchange,error:String(e).slice(0,180)};diagnostics.push(diag);console.log("Equity master unavailable",src.exchange,diag.error);}
  }
- const unique=[...new Map(out.map(x=>[x.exchange+"|"+x.symbol,x])).values()];
- if(unique.length>100)await env.NEWS_SENT.put(MASTER_KEY,JSON.stringify({items:unique}),{expirationTtl:MASTER_TTL});
+ const unique=[...new Map(out.map(x=>[x.exchange+"|"+x.symbol,x])).values()];unique.sourceDiagnostics=diagnostics;
+ if(unique.length>100)await env.NEWS_SENT.put(MASTER_KEY,JSON.stringify({items:unique,sourceDiagnostics:diagnostics}),{expirationTtl:MASTER_TTL});
  return unique;
 }
 function phrase(text,term){
@@ -387,8 +392,8 @@ async function run(env,stateStorage=null){
  const sourceCounts={};for(const item of all){const source=item.source||"Unknown";sourceCounts[source]=(sourceCounts[source]||0)+1;}
  const ages=all.map(x=>{const t=Date.parse(x.published||"");return Number.isFinite(t)?(Date.now()-t)/60000:null;}).filter(x=>x!==null&&x>=0).sort((a,b)=>a-b);
  const medianAge=ages.length?(ages.length%2?ages[(ages.length-1)/2]:(ages[ages.length/2-1]+ages[ages.length/2])/2):null;
- const equityMasterByExchange={};for(const x of master)equityMasterByExchange[x.exchange]=(equityMasterByExchange[x.exchange]||0)+1;
- const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,equityMasterByExchange,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,companyCounts,sentArticles};
+ const equityMasterByExchange={};for(const x of master)equityMasterByExchange[x.exchange]=(equityMasterByExchange[x.exchange]||0)+1;const equityMasterDiagnostics=master.sourceDiagnostics||[];
+ const stats={time:new Date().toISOString(),durationMs:Date.now()-runStartedAt,feeds:FEEDS.length,equityMasterByExchange,equityMasterDiagnostics,feedItems:feeds.reduce((n,x)=>n+x.length,0),gdeltItems:gdelt.length,sourceCounts,newestArticleAgeMinutes:ages.length?Number(ages[0].toFixed(1)):null,medianArticleAgeMinutes:medianAge===null?null:Number(medianAge.toFixed(1)),oldestArticleAgeMinutes:ages.length?Number(ages[ages.length-1].toFixed(1)):null,marketnewsEnabled:marketnews.enabled,marketnewsRequests:marketnews.requests,marketnewsItems:marketnews.items.length,marketnewsReason:marketnews.reason,marketnewsDelayedMinutes:marketnews.delayedMinutes,upstoxEnabled:upstox.enabled,upstoxRequests:upstox.requests,upstoxItems:upstox.items.length,marketauxEnabled:marketaux.enabled,marketauxRequests:marketaux.requests,marketauxItems:marketaux.items.length,marketauxReason:marketaux.reason||"scheduled",drishtiEnabled:drishti.enabled,drishtiRequests:drishti.requests,drishtiItems:drishti.items.length,drishtiNewsItems:drishti.newsItems,drishtiAnnouncementItems:drishti.announcementItems,drishtiCreditsEstimated:drishti.creditsEstimated,drishtiBalance:drishti.balance,drishtiReason:drishti.reason,rawItems:all.length,equityMasterEntries:master.length,upstoxInstrumentKeys:master.filter(x=>x.isin).length,considered,eligible,sent,skipped,dedupSkipped,filteredSkipped,unprocessed:Math.max(0,all.length-considered),failed,alertDeliveryRate:eligible?Number((sent/eligible).toFixed(3)):null,companyCounts,sentArticles};
  if(stateStorage)await stateStorage.put("lastRunStats",stats);else await env.NEWS_SENT.put("system:last-run-stats",JSON.stringify(stats),{expirationTtl:86400});
  console.log(JSON.stringify(stats));return stats;
 }
