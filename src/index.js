@@ -10,8 +10,6 @@ const FEEDS = [
   {name:"RBI Official Notifications",url:"https://rbi.org.in/notifications_rss.xml"},
   {name:"SEBI Official Releases & Orders",url:"https://www.sebi.gov.in/sebirss.xml"},
   {name:"PIB Government of India Press Releases",url:"https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1"},
-  {name:"Business Standard Markets",url:"https://www.business-standard.com/rss/markets-106.rss"},
-  {name:"Business Standard Companies",url:"https://www.business-standard.com/rss/companies-101.rss"},
   {name:"CNBC-TV18 Markets",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"},
   {name:"CNBC-TV18 Business",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/business.xml"},
   {name:"Zerodha Pulse",url:"https://pulse.zerodha.com/feed.php?n=20"},
