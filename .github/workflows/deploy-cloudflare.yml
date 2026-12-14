@@ -69,6 +69,7 @@ jobs:
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           MARKETAUX_API_TOKEN: ${{ secrets.MARKETAUX_API_TOKEN }}
           DRISHTI_API_KEY: ${{ secrets.DRISHTI_API_KEY }}
+          MARKETNEWSAPI_KEY: ${{ secrets.MARKETNEWSAPI_KEY }}
         run: |
           set -euo pipefail
           if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
@@ -102,6 +103,12 @@ jobs:
           else
             echo "DRISHTI_API_KEY is not set; Drishti integration will remain disabled."
           fi
+          if [ -n "${MARKETNEWSAPI_KEY:-}" ]; then
+            printf '%s' "$MARKETNEWSAPI_KEY" | wrangler secret put MARKETNEWSAPI_KEY
+            echo "MarketNewsAPI key synced to Worker (value hidden)."
+          else
+            echo "MARKETNEWSAPI_KEY is not set; MarketNewsAPI integration will remain disabled."
+          fi
 
       - name: Verify deployed Worker health
         run: |
@@ -110,7 +117,7 @@ jobs:
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-health.json
           jq -e '.ok == true' worker-health.json >/dev/null
-          jq '{ok, upstoxConfigured, marketauxConfigured, drishtiConfigured, lastRun: {time: .lastRun.time, drishtiEnabled: .lastRun.drishtiEnabled, drishtiRequests: .lastRun.drishtiRequests, drishtiItems: .lastRun.drishtiItems, drishtiNewsItems: .lastRun.drishtiNewsItems, drishtiAnnouncementItems: .lastRun.drishtiAnnouncementItems, drishtiCreditsEstimated: .lastRun.drishtiCreditsEstimated, drishtiBalance: .lastRun.drishtiBalance, drishtiReason: .lastRun.drishtiReason, marketauxItems: .lastRun.marketauxItems, upstoxItems: .lastRun.upstoxItems}}' worker-health.json
+          jq '{ok, upstoxConfigured, marketauxConfigured, marketnewsapiConfigured, drishtiConfigured, lastRun: {time: .lastRun.time, drishtiEnabled: .lastRun.drishtiEnabled, drishtiRequests: .lastRun.drishtiRequests, drishtiItems: .lastRun.drishtiItems, drishtiNewsItems: .lastRun.drishtiNewsItems, drishtiAnnouncementItems: .lastRun.drishtiAnnouncementItems, drishtiCreditsEstimated: .lastRun.drishtiCreditsEstimated, drishtiBalance: .lastRun.drishtiBalance, drishtiReason: .lastRun.drishtiReason, marketauxItems: .lastRun.marketauxItems, upstoxItems: .lastRun.upstoxItems}}' worker-health.json
           echo "Worker health endpoint verified. Provider credentials are checked separately below."
 
       - name: Send one-time Telegram delivery test
@@ -179,3 +186,14 @@ jobs:
             jq '{status, errors, message}' upstox-news-test.json
             exit 1
           fi
+
+      - name: Verify MarketNewsAPI plan and latency (metadata only)
+        if: always()
+        continue-on-error: true
+        env:
+          MARKETNEWSAPI_KEY: ${{ secrets.MARKETNEWSAPI_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MARKETNEWSAPI_KEY:-}" ]; then echo "MARKETNEWSAPI_KEY is not set; diagnostic skipped."; exit 0; fi
+          HTTP=$(curl --silent --show-error --get --output marketnews-usage.json --write-out "%{http_code}" --header "Accept: application/json" --header "Authorization: Bearer $MARKETNEWSAPI_KEY" "https://api.marketnewsapi.com/v1/usage")
+          if [ "$HTTP" = "200" ]; then jq '{plan, requests_today, daily_limit, remaining, websocket_messages_today, websocket_daily_limit}' marketnews-usage.json; echo "Usage metadata retrieved; no news request consumed."; else echo "MarketNewsAPI diagnostic HTTP=$HTTP; response body withheld."; fi
