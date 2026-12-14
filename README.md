@@ -5,7 +5,7 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 ## Product goals
 
 - Compact, glanceable Telegram alerts with a headline, impact label, category, two-sentence source-based core explanation, key figures when explicitly present, dynamically identified stock symbols, timestamp, publisher and a clickable original-source link.
-- Broad Indian listed-equity coverage across NSE and BSE, alongside market-wide, regulatory, economic and corporate news.
+- Nifty 500 constituent-company coverage, alongside market-wide, regulatory, economic and official NSE/BSE corporate announcements.
 - One-minute scheduled polling, with the important caveat that upstream publishers and feeds control when stories become available.
 - Duplicate suppression using Cloudflare KV, including normalized headline matching across providers.
 
@@ -14,8 +14,10 @@ Open-source Indian equity-market news intelligence service for Telegram, deploye
 - Official NSE corporate-announcement RSS feed.
 - BSE corporate-announcement RSS feed.
 - Google News RSS topic searches for Indian equities, company developments and economy/policy.
-- Business Standard Markets RSS.
+- Business Standard Markets and Companies RSS.
+- CNBC-TV18 Markets and Business RSS.
 - Moneycontrol Markets RSS.
+- The official NSE Nifty 500 constituent CSV, refreshed every seven days and cached for resilience.
 - GDELT's public news discovery API.
 - Marketaux global financial-news API, restricted to the free tier: one request per hour, an internal cap of 24 requests per UTC day (below the published 25/day allowance), and no more than 3 articles per request. The hourly query rotates across six India-focused topics (equities, results, corporate actions, deals, regulation/policy, and macro) with a three-hour overlap; India-linked entities and English-language stories are required.
 - Drishti Indian-market news and corporate announcements, using the free Sandbox only. News is polled every 2 hours (1 credit per populated page); selected important announcement categories are polled every 6 hours (up to 4 summary rows, 1 credit per returned row). An internal 28-credit/day budget and 100-credit reserve protect the one-time 1,000 trial-credit balance. Account usage is checked periodically through Drishti's non-billable account endpoint. No paid WebSocket streams are used.
@@ -26,7 +28,7 @@ SEBI also provides a corporate-filings directory linking to NSE and BSE filing c
 
 ## Equity-symbol matching
 
-The Worker attempts to refresh a cached exchange equity master from public NSE and BSE CSV downloads and uses company names/symbols to associate stories with listed securities. A starter alias list supplements this matching. Exchange file formats, availability and naming conventions can change; failed refreshes fall back to the cached master and starter aliases. Coverage is broad by design but is not guaranteed to identify every issuer, subsidiary, SME security, indirect beneficiary or ambiguous company mention.
+The Worker refreshes the official NSE Nifty 500 constituent list from `https://archives.nseindia.com/content/indices/ind_nifty500list.csv` and intersects it with the NSE equity master. Company-name and symbol matching, Upstox instrument requests, and any live-stream ticker subscriptions are restricted to this Nifty 500 universe. Starter aliases are accepted only when the symbol is in the current Nifty 500 master. Market-wide macro/regulatory headlines may still be delivered when they affect the Indian market. The constituent list is cached for seven days; if NSE is temporarily unavailable, the last valid cached list is used.
 
 ## Alert design and accuracy
 
@@ -35,6 +37,8 @@ The Worker attempts to refresh a cached exchange equity master from public NSE a
 - Sentiment and impact are transparent keyword heuristics, not a predictive model or investment recommendation. They can be wrong, particularly for context-dependent events, rumours and indirect effects.
 - A stock appearing in an alert means it was identified in the source text; it does not mean the stock price will move in that direction.
 - Each alert links to the publisher's original report or exchange disclosure. This release does not host a separate article-by-article research page.
+- Telegram alerts are headed **NIFTY 500 STOCK & MARKET NEWS**, not the internal project name.
+- Every alert shows both the publisher-reported publication time and the time our collector first detected that source item.
 - The Worker caps delivery at 18 alerts per scheduled run to reduce bursts and Telegram flooding. Unsent eligible items may be picked up in a later run if still present in source feeds.
 
 ## Deploy
@@ -66,7 +70,7 @@ MIT. See LICENSE.
 ## Real-time delivery
 
 - A Durable Object maintains a persistent outbound MarketNewsAPI WebSocket connection when the account's `/v1/usage` endpoint confirms a Pro plan with WebSocket access.
-- The stream subscribes to up to 160 provider-tagged tickers that intersect the NSE/BSE equity master, plus India-market keywords and press-release/legal channels (maximum 200 channels).
+- If a paid WebSocket entitlement is ever present, ticker subscriptions are restricted to the Nifty 500 constituent master, plus India-market keywords and press-release/legal channels (maximum 200 channels).
 - Live article messages pass through the same symbol-matching, headline/URL deduplication, impact classification and Telegram formatting pipeline.
 - The free MarketNewsAPI plan has a 15-minute delay and does not allow WebSocket. The Worker detects this and reports `delayed_plan_only`; it will not falsely claim real-time operation.
 - The Durable Object checks/reconnects on a one-minute alarm. Cloudflare outbound connections keep a Durable Object active for up to 15 minutes per pending operation; periodic alarms re-check the connection. This is best-effort infrastructure, not an SLA.
@@ -84,6 +88,8 @@ The Worker stays on Cloudflare's Free plan and does not activate any paid trial 
 - MarketNewsAPI WebSocket remains dormant on Free because the account reports `websocket.allowed=false`. The Durable Object checks plan eligibility every five minutes rather than every minute; it connects only if the account itself later has WebSocket entitlement.
 - Drishti Sandbox is a one-time credit pool, not a renewable daily free quota. The collector is capped at 10 estimated credits/day (news every four hours, up to two announcement summaries every twelve hours) to stretch the remaining free balance. Existing Upstox, Marketaux, Drishti, RSS, GDELT, NSE and BSE collection remains the fallback mix. Provider-specific quotas and source publication delays still apply.
 - Each successful ingestion run records `durationMs`, raw item count, source counts, eligible items, alerts sent, duplicates/filtered items and delivery failures in `/health` under `lastRun`.
+- A per-source first-observed timestamp is retained for up to seven days. `/health` reports publication-to-first-detection samples and Upstox batch freshness/coverage. First detection is when our poller first saw an article; it is not proof of the exact moment the provider first made it available.
+- For approximately 500 Nifty 500 constituents, Upstox needs about 17 batches at 30 instruments per request. The collector requests up to 10 batches each minute, giving a calculated full-universe scan pass of about two minutes when scheduled runs complete and all requests succeed. This is only our polling-coverage calculation, not a guarantee of provider ingestion or Telegram delivery within two minutes.
 - Deployment runs an eight-request health latency benchmark. It measures the public health endpoint, not the end-to-end age of a news story.
 
 Free-tier constraints: the scheduled Worker is only a lightweight dispatcher (Workers Free has a 10 ms CPU budget); the ingestion itself runs inside a SQLite-backed Durable Object, whose default CPU allowance is 30 seconds per request. The Durable Object Free allowance includes 100,000 requests/day, 13,000 GB-seconds/day, 100,000 rows written/day and 5 GB total SQLite storage. Workers KV Free allows 100,000 reads/day and 1,000 writes/day. The coordinator keeps per-minute cursor/run state and 30-day reporting in Durable Object storage, while KV is reserved for provider quota markers, sent-story deduplication and a three-minute health snapshot. Actual usage depends on news volume and alert frequency; monitor the Cloudflare usage dashboard. The system also respects the six simultaneous outbound-connection limit and 50 subrequests per Worker invocation. See [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [KV limits](https://developers.cloudflare.com/kv/platform/limits/), [Durable Objects limits](https://developers.cloudflare.com/durable-objects/platform/limits/) and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/).
