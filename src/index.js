@@ -197,7 +197,19 @@ async function fetchMarketaux(env){
  u.searchParams.set("group_similar","true");
  u.searchParams.set("limit","3");
  u.searchParams.set("page","1");
- u.searchParams.set("published_after",new Date(now.getTime()-48*60*60*1000).toISOString().slice(0,19));
+ // Rotate six India-focused searches across the 24 free requests to widen topical coverage.
+ const topicQueries=[
+  "India+(stock|stocks|shares|equity|NSE|BSE)",
+  "India+(earnings|results|profit|revenue|guidance)",
+  "India+(IPO|listing|buyback|dividend|bonus)",
+  "India+(order|contract|acquisition|merger|stake)",
+  "India+(RBI|SEBI|rupee|inflation|budget|policy)",
+  "India+(crude|tariff|geopolitical|trade|currency)"
+ ];
+ u.searchParams.set("search",topicQueries[now.getUTCHours()%topicQueries.length]);
+ u.searchParams.set("sort","published_on");
+ // Three-hour overlap limits repeated results while tolerating a missed hourly poll.
+ u.searchParams.set("published_after",new Date(now.getTime()-3*60*60*1000).toISOString().slice(0,19));
  try{
   const r=await fetch(u.toString(),{headers:{accept:"application/json"}});
   if(!r.ok){console.log("Marketaux API HTTP status",r.status);return {items:[],requests:1,enabled:true,reason:"http_"+r.status};}
