@@ -24,7 +24,7 @@ const POS=["profit rises","profit jumps","beats estimates","order win","wins ord
 const NEG=["profit falls","loss widens","misses estimates","downgrade","probe","investigation","penalty","fine","fraud","default","resigns","resignation","plant shutdown","rating cut","ban","recall"];
 const HIGH=["rbi","sebi","supreme court","union budget","interest rate","repo rate","inflation","sanction","war","tariff","regulation","results","earnings","fraud","default","merger","acquisition","insolvency","block deal","stake sale","order win","ipo"];
 const MARKET=/nifty|sensex|stock market|equity market|rbi|sebi|repo rate|inflation|crude oil|rupee|union budget|government policy|geopolit|tariff|monsoon|interest rate|market regulator|listed company|stock exchange/i;
-const MASTER_KEY="system:equity-master:v5", MASTER_TTL=86400, MAX_ALERTS=18;
+const MASTER_KEY="system:equity-master:v5", MASTER_TTL=86400, MAX_ALERTS=18, DAILY_ALERT_CAP=150;
 
 function decode(s=""){return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([\da-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16)));}
 function clean(s=""){return decode(s).replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();}
