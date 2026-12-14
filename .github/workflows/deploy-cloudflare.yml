@@ -173,7 +173,7 @@ jobs:
               --header "Authorization: Bearer $ADMIN_KEY" \
               --output manual-run.json --write-out '%{http_code}' \
               "https://news-consolidated.cheraibarath6.workers.dev/run")
-            if [ "$HTTP" != "200" ]; then echo "Protected ingestion smoke test failed: HTTP=$HTTP"; exit 1; fi
+            if [ "$HTTP" != "200" ]; then echo "Protected ingestion smoke test failed: HTTP=$HTTP"; jq '{ok, error, busy, ingestion}' manual-run.json || cat manual-run.json; exit 1; fi
             if jq -e '.busy != true' manual-run.json >/dev/null; then break; fi
             echo "Coordinator already has a scheduled run in progress; retrying after 15 seconds (attempt $attempt/3)."
             sleep 15
