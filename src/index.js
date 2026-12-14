@@ -77,9 +77,19 @@ async function fetchFeed(url, source) {
     return parseRSS(await r.text(),source);
   } catch(e) { console.log("Feed error",source,String(e)); return []; }
 }
+async function fetchGdelt() {
+  try {
+    const q = 'India (NSE OR BSE OR Nifty OR Sensex OR "stock market" OR RBI OR SEBI OR listed company)';
+    const url = "https://api.gdeltproject.org/api/v2/doc/doc?query="+encodeURIComponent(q)+"&mode=ArtList&format=json&maxrecords=50&sort=DateDesc&timespan=60min";
+    const r = await fetch(url,{headers:{"user-agent":"NewsConsolidated/1.0"}});
+    if (!r.ok) throw new Error("GDELT HTTP "+r.status);
+    const data = await r.json();
+    return (data.articles||[]).map(a=>({title:a.title||"",url:a.url||"",published:a.seendate||"",summary:"",source:"GDELT / "+(a.domain||"global news")})).filter(a=>a.title&&a.url.startsWith("http"));
+  } catch(e) { console.log("GDELT error",String(e)); return []; }
+}
 async function run(env) {
   if (!env.NEWS_SENT) throw new Error("Missing KV binding NEWS_SENT. See README setup.");
-  const all = (await Promise.all(SOURCES.map(s=>fetchFeed(s.url,s.name)))).flat();
+  const all = (await Promise.all([...SOURCES.map(s=>fetchFeed(s.url,s.name)), fetchGdelt()])).flat();
   const seen = new Set();
   let sent=0, skipped=0;
   for (const item of all) {
