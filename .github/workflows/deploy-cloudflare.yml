@@ -89,6 +89,15 @@ jobs:
             echo "UPSTOX_ACCESS_TOKEN is not set; Upstox sync skipped."
           fi
 
+      - name: Verify deployed Worker health
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-delay 2 \
+            "https://news-consolidated.cheraibarath6.workers.dev/health" \
+            --output worker-health.json
+          jq -e '.ok == true and .upstoxConfigured == true' worker-health.json >/dev/null
+          echo "Worker health verified; Upstox secret is available to the deployed Worker."
+
       - name: Send one-time Telegram delivery test
         if: contains(github.event.head_commit.message, '[telegram-test]')
         env:
