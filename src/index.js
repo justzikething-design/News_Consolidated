@@ -8,6 +8,7 @@ const FEEDS = [
   {name:"Business Standard Companies",url:"https://www.business-standard.com/rss/companies-101.rss"},
   {name:"CNBC-TV18 Markets",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"},
   {name:"CNBC-TV18 Business",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/business.xml"},
+  {name:"Zerodha Pulse",url:"https://pulse.zerodha.com/feed.php?n=20"},
   {name:"Moneycontrol Markets",url:"https://www.moneycontrol.com/rss/marketreports.xml"}
 ];
 const STARTER = {
@@ -557,7 +558,7 @@ async function run(env,stateStorage=null){
  const runStartedAt=Date.now();
  if(!env.NEWS_SENT)throw Error("Missing NEWS_SENT KV binding.");
  // Four RSS fetches plus GDELT and sequential exchange-master fetches cap outbound concurrency at six.
- const [feedResults,gdelt,master,nifty500]=await Promise.all([mapLimit(FEEDS,4,fetchFeed),fetchGdelt(),getEquityMaster(env),getNifty500Constituents(env,stateStorage)]);
+ const [feedResults,gdelt,master,nifty500]=await Promise.all([mapLimit(FEEDS,3,fetchFeed),fetchGdelt(),getEquityMaster(env),getNifty500Constituents(env,stateStorage)]);
  const feeds=feedResults.map(x=>x||[]);
  const nifty500Master=master.filter(x=>x.exchange==="NSE"&&nifty500.symbols.has(x.symbol));
  const [upstox,marketaux,drishti,marketnews]=await Promise.all([fetchUpstox(env,nifty500Master,stateStorage),fetchMarketaux(env),fetchDrishti(env),fetchMarketNewsREST(env)]);
