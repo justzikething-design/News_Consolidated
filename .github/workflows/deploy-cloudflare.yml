@@ -67,6 +67,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
+          MARKETAUX_API_TOKEN: ${{ secrets.MARKETAUX_API_TOKEN }}
         run: |
           set -euo pipefail
           if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
@@ -88,6 +89,12 @@ jobs:
           else
             echo "UPSTOX_ACCESS_TOKEN is not set; Upstox sync skipped."
           fi
+          if [ -n "${MARKETAUX_API_TOKEN:-}" ]; then
+            printf '%s' "$MARKETAUX_API_TOKEN" | wrangler secret put MARKETAUX_API_TOKEN
+            echo "Marketaux token synced to Worker (value hidden)."
+          else
+            echo "MARKETAUX_API_TOKEN is not set; Marketaux integration will remain disabled."
+          fi
 
       - name: Verify deployed Worker health
         run: |
@@ -95,7 +102,7 @@ jobs:
           curl --fail --silent --show-error --retry 5 --retry-delay 2 \
             "https://news-consolidated.cheraibarath6.workers.dev/health" \
             --output worker-health.json
-          jq -e '.ok == true and .upstoxConfigured == true' worker-health.json >/dev/null
+          jq -e '.ok == true and .upstoxConfigured == true and .marketauxConfigured == true' worker-health.json >/dev/null
           echo "Worker health verified; Upstox secret is available to the deployed Worker."
 
       - name: Send one-time Telegram delivery test
