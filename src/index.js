@@ -4,6 +4,12 @@ const FEEDS = [
   {name:"Google News — Indian Equities",url:"https://news.google.com/rss/search?q=India+stocks+OR+equities+OR+NSE+OR+BSE+when:1h&hl=en-IN&gl=IN&ceid=IN:en"},
   {name:"Google News — Company Developments",url:"https://news.google.com/rss/search?q=India+listed+company+results+OR+order+OR+acquisition+OR+merger+OR+IPO+OR+dividend+when:1h&hl=en-IN&gl=IN&ceid=IN:en"},
   {name:"Google News — Economy & Policy",url:"https://news.google.com/rss/search?q=India+RBI+OR+SEBI+OR+government+policy+OR+inflation+OR+interest+rate+when:1h&hl=en-IN&gl=IN&ceid=IN:en"},
+  {name:"Google News — Major Economic Indicators",url:"https://news.google.com/rss/search?q=India+GDP+OR+CPI+inflation+OR+WPI+OR+IIP+OR+PMI+OR+fiscal+deficit+OR+trade+deficit+OR+forex+reserves+OR+current+account+OR+unemployment+OR+GST+collections+OR+government+borrowing+when:1h&hl=en-IN&gl=IN&ceid=IN:en"},
+  {name:"Google News — Macro & Global Risk",url:"https://news.google.com/rss/search?q=India+crude+oil+OR+rupee+OR+bond+yields+OR+monsoon+OR+FDI+OR+FII+OR+tariffs+OR+trade+deal+OR+sanctions+OR+geopolitical+OR+energy+prices+when:1h&hl=en-IN&gl=IN&ceid=IN:en"},
+  {name:"RBI Official Press Releases",url:"https://www.rbi.org.in/feeds/PressReleases.xml"},
+  {name:"RBI Official Notifications",url:"https://www.rbi.org.in/feeds/Notifications.xml"},
+  {name:"SEBI Official Releases & Orders",url:"https://www.sebi.gov.in/sebirss.xml"},
+  {name:"PIB Government of India Press Releases",url:"https://pib.gov.in/RssMain.aspx?ModId=6&Lang=1&Regid=1"},
   {name:"Business Standard Markets",url:"https://www.business-standard.com/rss/markets-106.rss"},
   {name:"Business Standard Companies",url:"https://www.business-standard.com/rss/companies-101.rss"},
   {name:"CNBC-TV18 Markets",url:"https://www.cnbctv18.com/commonfeeds/v1/cne/rss/market.xml"},
@@ -27,7 +33,7 @@ const STARTER = {
 const POS=["profit rises","profit jumps","beats estimates","order win","wins order","approval","upgrade","record revenue","dividend","buyback","capacity expansion","production rises","rate cut","debt reduction"];
 const NEG=["profit falls","loss widens","misses estimates","downgrade","probe","investigation","penalty","fine","fraud","default","resigns","resignation","plant shutdown","rating cut","ban","recall"];
 const HIGH=["rbi","sebi","supreme court","union budget","interest rate","repo rate","inflation","sanction","war","tariff","regulation","results","earnings","fraud","default","merger","acquisition","insolvency","block deal","stake sale","order win","ipo"];
-const MARKET=/nifty|sensex|stock market|equity market|rbi|sebi|repo rate|inflation|crude oil|rupee|union budget|government policy|geopolit|tariff|monsoon|interest rate|market regulator|listed company|stock exchange/i;
+const MARKET=/nifty|sensex|stock market|equity market|rbi|sebi|repo rate|inflation|crude oil|rupee|union budget|government policy|geopolit|tariff|monsoon|interest rate|market regulator|listed company|stock exchange|gdp|gross domestic product|industrial production|fiscal deficit|trade deficit|forex reserves|foreign exchange reserves|current account|pmi|gst collection|government borrowing|bond yield|unemployment|export|import|fdi|fii/i;
 const MASTER_KEY="system:equity-master:v5", MASTER_TTL=86400, NIFTY500_KEY="system:nifty500-constituents:v1", MAX_ALERTS=18, DAILY_ALERT_CAP=150;
 
 function decode(s=""){return s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,"$1").replace(/&amp;/g,"&").replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&#(\d+);/g,(_,n)=>String.fromCharCode(+n)).replace(/&#x([\da-f]+);/gi,(_,n)=>String.fromCharCode(parseInt(n,16)));}
@@ -203,8 +209,15 @@ function core(item){
  if(!result||result.length<45)result=item.title;
  return result.length>280?result.slice(0,277).trimEnd()+"...":result;
 }
+function isMajorEconomicNews(item){
+ const t=(item.title+" "+item.summary).toLowerCase();
+ const subject=/\b(gdp|gross domestic product|cpi|consumer price|wpi|wholesale price|inflation|industrial production|iip|pmi|fiscal deficit|revenue deficit|trade deficit|current account|forex reserves|foreign exchange reserves|gst collections?|unemployment|employment data|government borrowing|bond yields?|rupee|crude oil|monsoon|fdi|fii|exports?|imports?|balance of payments|union budget|economic survey|rbi|monetary policy|repo rate|msp|fiscal policy|tariff|trade agreement|energy prices|gold prices)\b/.test(t);
+ const event=/\b(data|figures?|estimate|forecast|revised|grew|growth|contracted|rose|rises|fell|falls|increased|decreased|surged|declined|announced|announces|cuts?|hikes?|holds?|keeps|raises|lowered|released|reports?|projects?|expects?|approves?|imposes?|withdraws?|signs?|records?|reaches?|hits?)\b/.test(t);
+ return subject&&event;
+}
 function topic(item){
  const t=(item.title+" "+item.summary).toLowerCase();
+ if(isMajorEconomicNews(item))return "🌐 INDIAN ECONOMY UPDATE";
  if(/repo rate|rbi|monetary policy|interest rate/.test(t))return "🏦 BANKING / POLICY";
  if(/result|earnings|revenue|profit|ebitda/.test(t))return "📊 RESULTS";
  if(/order|contract|project|deal/.test(t))return "🤝 BUSINESS";
@@ -305,14 +318,14 @@ function summarizeSourceLatency(items){
 function format(item,c){
  const imp=c.impact==="HIGH"?"🔴 HIGH":c.impact==="MEDIUM"?"🟠 MEDIUM":"⚪ LOW";
  const sent=c.sentiment==="POSITIVE"?"🟢 POSITIVE":c.sentiment==="NEGATIVE"?"🔴 NEGATIVE":"🟡 MIXED / UNCLEAR";
- const stocks=c.stocks.length?c.stocks.map(x=>"#"+x.symbol).join(" · "):"🇮🇳 INDIAN EQUITY MARKET";
+ const stocks=c.stocks.length?c.stocks.map(x=>"#"+x.symbol).join(" · "):(isMajorEconomicNews(item)?"🇮🇳 INDIAN ECONOMY & MARKETS":"🇮🇳 INDIAN EQUITY MARKET");
  const title=item.title.length>145?item.title.slice(0,142)+"...":item.title;
  const parsedTime=parsePublished(item.published);
  const time=parsedTime?parsedTime.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short",hour12:true})+" IST":"Time not supplied";
  const detected=parsePublished(item.firstSeenAt);
  const detectedTime=detected?detected.toLocaleString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit",day:"2-digit",month:"short",hour12:true})+" IST":"Not recorded";
  const figure=numberFact(item.title+" "+item.summary);
- return ["🇮🇳 <b>NIFTY 500 STOCK &amp; MARKET NEWS</b>  |  "+imp,"<b>"+esc(title)+"</b>",topic(item)+"  ·  "+sent,"","<b>📰 WHAT HAPPENED</b>",esc(core(item)),figure?"<b>🔢 KEY FIGURE:</b> "+esc(figure):"","<b>👀 STOCKS / MARKET</b>",esc(stocks),"","🕒 Source time: "+esc(time)+"  |  First detected: "+esc(detectedTime),"📰 "+esc(item.source),(item.url?'<a href="'+esc(item.url)+'">📖 Read full explanation &amp; original source ↗</a>':'⚠️ Provider did not supply a direct source link')].filter(Boolean).join("\n");
+ return ["🇮🇳 <b>INDIAN STOCK NEWS MARKET</b>  |  "+imp,"<b>"+esc(title)+"</b>",topic(item)+"  ·  "+sent,"","<b>📰 WHAT HAPPENED</b>",esc(core(item)),figure?"<b>🔢 KEY FIGURE:</b> "+esc(figure):"","<b>👀 STOCKS / MARKET</b>",esc(stocks),"","🕒 Source time: "+esc(time)+"  |  First detected: "+esc(detectedTime),"📰 "+esc(item.source),(item.url?'<a href="'+esc(item.url)+'">📖 Read full explanation &amp; original source ↗</a>':'⚠️ Provider did not supply a direct source link')].filter(Boolean).join("\n");
 }
 async function sendTelegram(env,text){
  if(!env.TELEGRAM_BOT_TOKEN||!env.TELEGRAM_CHAT_ID)return false;
@@ -557,7 +570,7 @@ async function digest(value){const bytes=new TextEncoder().encode(value),hash=aw
 async function run(env,stateStorage=null){
  const runStartedAt=Date.now();
  if(!env.NEWS_SENT)throw Error("Missing NEWS_SENT KV binding.");
- // Four RSS fetches plus GDELT and sequential exchange-master fetches cap outbound concurrency at six.
+ // Bounded RSS collection plus GDELT and the exchange-master fetches limit concurrent outbound requests.
  const [feedResults,gdelt,master,nifty500]=await Promise.all([mapLimit(FEEDS,3,fetchFeed),fetchGdelt(),getEquityMaster(env),getNifty500Constituents(env,stateStorage)]);
  const feeds=feedResults.map(x=>x||[]);
  const nifty500Master=master.filter(x=>x.exchange==="NSE"&&nifty500.symbols.has(x.symbol));
@@ -587,8 +600,9 @@ async function run(env,stateStorage=null){
   seen.add(key);seen.add(titleKey);
   const stocks=stockMatcher(item),c=classify(item,stocks);
   if(!isUsefulNews(item)){skipped++;filteredSkipped++;continue;}
-  if(!c.broad&&!stocks.length){skipped++;filteredSkipped++;continue;}
-  if(c.impact==="LOW"&&c.sentiment==="UNCLEAR"&&!stocks.length){skipped++;filteredSkipped++;continue;}
+  const macroNews=isMajorEconomicNews(item);
+  if(!c.broad&&!stocks.length&&!macroNews){skipped++;filteredSkipped++;continue;}
+  if(c.impact==="LOW"&&c.sentiment==="UNCLEAR"&&!stocks.length&&!macroNews){skipped++;filteredSkipped++;continue;}
   if(await env.NEWS_SENT.get(key)||await env.NEWS_SENT.get(titleKey)){skipped++;dedupSkipped++;continue;}
   eligible++;
   for(const stock of stocks)companyCounts[stock.symbol]=(companyCounts[stock.symbol]||0)+1;
