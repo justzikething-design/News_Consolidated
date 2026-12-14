@@ -66,6 +66,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
           if [ -n "${TELEGRAM_BOT_TOKEN:-}" ]; then
@@ -80,6 +81,12 @@ jobs:
           fi
           if [ -n "${ADMIN_KEY:-}" ]; then
             printf '%s' "$ADMIN_KEY" | wrangler secret put ADMIN_KEY
+          fi
+          if [ -n "${UPSTOX_ACCESS_TOKEN:-}" ]; then
+            printf '%s' "$UPSTOX_ACCESS_TOKEN" | wrangler secret put UPSTOX_ACCESS_TOKEN
+            echo "Upstox token synced to Worker (value hidden)."
+          else
+            echo "UPSTOX_ACCESS_TOKEN is not set; Upstox sync skipped."
           fi
 
       - name: Send one-time Telegram delivery test
@@ -97,3 +104,26 @@ jobs:
             -X POST "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/sendMessage" \
             -H "Content-Type: application/json" \
             --data "$(jq -n --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "✅ News Consolidated: Telegram delivery test successful. Cloudflare Worker deployment and Telegram connection are configured." '{chat_id:$chat_id,text:$text,disable_web_page_preview:true}')"
+
+      - name: Verify Upstox News API credentials (metadata only)
+        if: ${{ secrets.UPSTOX_ACCESS_TOKEN != '' }}
+        continue-on-error: true
+        env:
+          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          HTTP=$(curl --silent --show-error --get \
+            --output upstox-news-test.json \
+            --write-out '%{http_code}' \
+            --header "Accept: application/json" \
+            --header "Authorization: Bearer $UPSTOX_ACCESS_TOKEN" \
+            --data-urlencode "category=instrument_keys" \
+            --data-urlencode "instrument_keys=NSE_EQ|INE002A01018" \
+            "https://api.upstox.com/v2/news")
+          STATUS=$(jq -r '.status // "unknown"' upstox-news-test.json)
+          COUNT=$(jq 'if (.data|type) == "object" then ([.data[]? | length] | add // 0) elif (.data|type) == "array" then (.data|length) else 0 end' upstox-news-test.json)
+          echo "Upstox News API diagnostic: HTTP=$HTTP status=$STATUS article_count=$COUNT (article content and token are not printed)."
+          if [ "$HTTP" != "200" ] || [ "$STATUS" != "success" ]; then
+            jq '{status, errors, message}' upstox-news-test.json
+            exit 1
+          fi
