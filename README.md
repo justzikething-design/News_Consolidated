@@ -73,3 +73,19 @@ MIT. See LICENSE.
 - The existing one-minute RSS/Upstox/GDELT collection remains a fallback. Provider publication/ingestion latency still applies.
 
 MarketNewsAPI documentation: https://marketnewsapi.com/docs/websocket and https://marketnewsapi.com/docs/usage. Cloudflare Durable Objects: https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/.
+
+
+## Zero-cost operating mode (December 2026)
+
+The Worker stays on Cloudflare's Free plan and does not activate any paid trial or subscription.
+
+- Scheduled ingestion runs every minute. This is polling, not a guarantee that every publisher publishes or exposes a story immediately.
+- MarketNewsAPI Free is now used as a REST fallback: one broad India-focused request every 30 minutes, up to 48 requests/day, leaving two of its 50 daily requests in reserve. Its headlines are delayed by 15 minutes; the Worker reports the provider's `meta.delayed_minutes` when supplied.
+- MarketNewsAPI WebSocket remains dormant on Free because the account reports `websocket.allowed=false`. The Durable Object checks plan eligibility every five minutes rather than every minute; it connects only if the account itself later has WebSocket entitlement.
+- Existing Upstox, Marketaux, Drishti, RSS, GDELT, NSE and BSE collection remains the fallback mix. Provider-specific quotas and source publication delays still apply.
+- Each successful ingestion run records `durationMs`, raw item count, source counts, eligible items, alerts sent, duplicates/filtered items and delivery failures in `/health` under `lastRun`.
+- Deployment runs an eight-request health latency benchmark. It measures the public health endpoint, not the end-to-end age of a news story.
+
+Free-tier constraints: Cloudflare Workers Free has a 10 ms CPU budget per invocation and daily request/subrequest limits. If the ingestion job exceeds those limits, Cloudflare may fail or terminate that run; inspect Worker logs and `lastRun` freshness. See [Cloudflare Workers limits](https://developers.cloudflare.com/workers/platform/limits/) and [MarketNewsAPI Free plan limits](https://marketnewsapi.com/pricing).
+
+**Latency truth:** the one-minute schedule is our polling interval. The MarketNewsAPI Free source itself is delayed 15 minutes, and other providers have their own ingestion/publishing delays. No-cost mode cannot promise real-time or zero-delay alerts.
