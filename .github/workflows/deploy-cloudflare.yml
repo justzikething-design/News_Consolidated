@@ -164,11 +164,14 @@ jobs:
         timeout-minutes: 3
         env:
           ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           if [ -z "${ADMIN_KEY:-}" ]; then
-            echo "ADMIN_KEY is not configured; manual smoke test skipped. Scheduled ingestion will start after Cron Trigger propagation."
-            exit 0
+            ADMIN_KEY="$(openssl rand -hex 32)"
+            echo "::add-mask::$ADMIN_KEY"
+            printf '%s' "$ADMIN_KEY" | npx wrangler secret put ADMIN_KEY
           fi
           HTTP=$(curl --silent --show-error --max-time 120 --request POST \
             --header "Authorization: Bearer $ADMIN_KEY" \
