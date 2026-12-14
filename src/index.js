@@ -383,7 +383,7 @@ export class MarketNewsStream {
   return Response.json({ok:true,started:true});
  }
  async alarm(){
-  await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+60000);
+  await this.ensureConnection();await this.state.storage.setAlarm(Date.now()+300000);
  }
  async ensureConnection(){
   if(this.connecting)return;
